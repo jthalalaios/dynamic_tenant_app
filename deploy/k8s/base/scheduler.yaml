@@ -1,0 +1,83 @@
+# Laravel scheduler. One replica, recreated (never two during a rollout); the tasks are also
+# onOneServer() (Redis lock), so an accidental second scheduler cannot double-run them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduler
+  labels:
+    app.kubernetes.io/name: scheduler
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scheduler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scheduler
+        app.kubernetes.io/component: scheduler
+        workspace.app/db-client: "true"
+        workspace.app/redis-client: "true"
+        workspace.app/reverb-publisher: "true"
+    spec:
+      serviceAccountName: workspace-app
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 82
+        runAsGroup: 82
+        fsGroup: 82
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: deploy
+          image: laravel-vue/app
+          args: ["php", "artisan", "app:deploy"]
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: storage, mountPath: /var/www/html/storage }
+            - { name: bootstrap-cache, mountPath: /var/www/html/bootstrap/cache }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: scheduler
+          image: laravel-vue/app
+          args: ["php", "artisan", "schedule:work"]
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: storage, mountPath: /var/www/html/storage }
+            - { name: bootstrap-cache, mountPath: /var/www/html/bootstrap/cache }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: storage, emptyDir: {} }
+        - { name: bootstrap-cache, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }

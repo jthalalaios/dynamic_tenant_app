@@ -1,0 +1,44 @@
+# Local cluster (kind): the whole stack, datastores included, on http://localhost:8088
+# (port-forwarded gateway). Create secrets first: ../../scripts/generate-secrets.sh local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Also set here, not only in base: components and generators added at this level would
+# otherwise land in the default namespace
+namespace: workspace
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/datastores
+  - ../../components/envoy-gateway
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      # Not "production": the first boot seeds the demo workspaces and accounts
+      - APP_ENV=staging
+      - APP_URL=http://localhost:8088
+      - FRONTEND_URL=http://localhost:8088
+      - CORS_ALLOWED_ORIGINS=http://localhost:8088
+      - REVERB_ALLOWED_ORIGINS=localhost
+      # Public key, baked into the frontend image by scripts/kind-up.sh
+      - REVERB_APP_KEY=workspace-local-key
+      # No SMTP locally: verification mails go to the log; demo accounts are verified
+      - MAIL_MAILER=log
+
+secretGenerator:
+  - name: app-secrets
+    envs:
+      - secrets/app.env
+    files:
+      - PASSPORT_PRIVATE_KEY=secrets/passport-private.key
+      - PASSPORT_PUBLIC_KEY=secrets/passport-public.key
+
+images:
+  - name: laravel-vue/app
+    newTag: local
+  - name: laravel-vue/frontend
+    newTag: local

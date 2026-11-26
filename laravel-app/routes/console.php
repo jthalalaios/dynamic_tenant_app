@@ -8,5 +8,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('presence:close-stale')->everyFiveMinutes()->withoutOverlapping();
-Schedule::command('passport:purge')->daily();
+// onOneServer: with several scheduler replicas (or a rollout overlapping two pods) each task
+// still runs once; the lock lives in the shared cache store (Redis)
+Schedule::command('presence:close-stale')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('passport:purge')->daily()->onOneServer();

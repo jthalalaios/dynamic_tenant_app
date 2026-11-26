@@ -13,6 +13,16 @@ const TYPING_THROTTLE_MS = 2_500
 /** Resync interval while the websocket is down or not configured */
 const POLL_MS = 10_000
 
+/** One page-by-page view of a room's member directory (see chatApi.members) */
+export interface MemberDirectory {
+  items: ChatMember[]
+  search: string
+  nextCursor: string | null
+  loading: boolean
+  /** The first page for the current search has arrived */
+  loaded: boolean
+}
+
 interface TypingEntry {
   name: string
   timer: ReturnType<typeof setTimeout>
@@ -51,8 +61,10 @@ export const useChatStore = defineStore('chat', () => {
   const mutes = ref<ChatMute[]>([])
   /** Workspace roles to pick a room audience from (room managers only) */
   const roles = ref<ChatRoleOption[]>([])
-  /** Members who may enter each room (loaded when the room is opened) */
-  const membersByRoom = reactive<Record<number, ChatMember[]>>({})
+  /** Members who may enter each room, loaded a page at a time when the room is opened */
+  const membersByRoom = reactive<Record<number, MemberDirectory>>({})
+  /** Per room: answers to superseded directory requests (fast typing in the search) are dropped */
+  const memberRequests: Record<number, number> = {}
   const messages = reactive<Record<number, ChatMessage[]>>({})
   const hasMore = reactive<Record<number, boolean>>({})
   const online = reactive<Record<number, ChatMember[]>>({})
@@ -234,16 +246,47 @@ export const useChatStore = defineStore('chat', () => {
     roomsRefreshTimer = setTimeout(() => void refreshRooms().catch(() => {}), 400)
   }
 
-  async function loadMembers(roomId: number): Promise<void> {
+  /**
+   * First directory page of a room, for `search` (default: the search already shown).
+   * Replaces what was loaded; loadMoreMembers() appends the following pages.
+   */
+  async function loadMembers(roomId: number, search?: string): Promise<void> {
+    const term = (search ?? membersByRoom[roomId]?.search ?? '').trim()
+    membersByRoom[roomId] = { items: [], search: term, nextCursor: null, loading: true, loaded: false }
+    await fetchMembers(roomId, null)
+  }
+
+  async function loadMoreMembers(roomId: number): Promise<void> {
+    const directory = membersByRoom[roomId]
+    if (!directory || directory.loading || !directory.nextCursor) return
+    directory.loading = true
+    await fetchMembers(roomId, directory.nextCursor)
+  }
+
+  async function fetchMembers(roomId: number, cursor: string | null): Promise<void> {
+    const request = (memberRequests[roomId] = (memberRequests[roomId] ?? 0) + 1)
+    const directory = membersByRoom[roomId]
+    if (!directory) return
     try {
-      membersByRoom[roomId] = await chatApi.members(roomId)
+      const page = await chatApi.members({ room: roomId, search: directory.search, cursor })
+      // Superseded by a newer search, or the store was reset meanwhile
+      if (memberRequests[roomId] !== request || membersByRoom[roomId] !== directory) return
+      // A member renamed between two pages could show up twice
+      const known = new Set(directory.items.map((m) => m.id))
+      directory.items = [...directory.items, ...page.data.filter((m) => !known.has(m.id))]
+      directory.nextCursor = page.meta.next_cursor
     } catch {
-      membersByRoom[roomId] = []
+      if (memberRequests[roomId] === request && membersByRoom[roomId] === directory) directory.nextCursor = null
+    } finally {
+      if (memberRequests[roomId] === request && membersByRoom[roomId] === directory) {
+        directory.loading = false
+        directory.loaded = true
+      }
     }
   }
 
-  function membersFor(roomId: number): ChatMember[] {
-    return membersByRoom[roomId] ?? []
+  function membersFor(roomId: number): MemberDirectory | null {
+    return membersByRoom[roomId] ?? null
   }
 
   /** Newest page; replaces the list when it no longer overlaps (we missed more than a page) */
@@ -513,6 +556,7 @@ export const useChatStore = defineStore('chat', () => {
     stop,
     refreshRooms,
     loadMembers,
+    loadMoreMembers,
     membersFor,
     loadOlder,
     openRoom,

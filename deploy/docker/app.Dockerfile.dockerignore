@@ -1,0 +1,25 @@
+# Build context is the repository root; BuildKit reads "<Dockerfile>.dockerignore" next to the
+# Dockerfile. Only laravel-app/ (code) and deploy/docker/ (runtime config) are needed.
+*
+!laravel-app/
+!deploy/docker/
+
+# Rebuilt by the vendor stage; host copies would be merged over it
+laravel-app/vendor
+laravel-app/node_modules
+
+# Secrets and runtime state never enter the image
+laravel-app/.env
+laravel-app/.env.*
+!laravel-app/.env.example
+laravel-app/storage/*.key
+laravel-app/storage/logs/*
+laravel-app/storage/framework/cache/*
+laravel-app/storage/framework/sessions/*
+laravel-app/storage/framework/views/*
+laravel-app/storage/framework/testing/*
+laravel-app/bootstrap/cache/*.php
+laravel-app/tests
+laravel-app/phpunit.xml
+laravel-app/.github
+**/.DS_Store

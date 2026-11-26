@@ -1,0 +1,155 @@
+# Laravel Reverb websocket servers. Browsers reach them through the gateway (/app), which
+# balances sockets across the pods; Laravel publishes to any pod through the Service. With
+# REVERB_SCALING_ENABLED every pod publishes to Redis and delivers what the others publish,
+# and presence rosters are gathered from all pods, so it does not matter which pod holds
+# which socket: no sticky sessions needed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reverb
+  labels:
+    app.kubernetes.io/name: reverb
+    app.kubernetes.io/component: realtime
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reverb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reverb
+        app.kubernetes.io/component: realtime
+        workspace.app/redis-client: "true"
+    spec:
+      serviceAccountName: workspace-app
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Sockets are dropped on shutdown; pusher-js reconnects (to another pod) and the SPA
+      # resyncs what it missed (onRealtimeConnected)
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 82
+        runAsGroup: 82
+        fsGroup: 82
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: reverb
+      containers:
+        - name: reverb
+          image: laravel-vue/app
+          # One socket = one file descriptor. containerd 2.x gives containers a soft limit of
+          # 1024: raise it to the hard limit, or each pod stops accepting at ~1k connections.
+          # ext-ev (in the image) is the epoll loop; stream_select would cap at 1024 anyway.
+          command: ["sh", "-c"]
+          args:
+            - |
+              ulimit -n "$(ulimit -Hn)"
+              echo "reverb: nofile=$(ulimit -n)"
+              exec app-entrypoint php artisan reverb:start --no-interaction
+          ports:
+            - name: ws
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          readinessProbe:
+            httpGet: { path: /up, port: ws }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /up, port: ws }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          lifecycle:
+            # Out of the gateway's endpoints before the process stops
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          volumeMounts:
+            - { name: storage, mountPath: /var/www/html/storage }
+            - { name: bootstrap-cache, mountPath: /var/www/html/bootstrap/cache }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: storage, emptyDir: {} }
+        - { name: bootstrap-cache, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+---
+# Both the gateway (browser sockets) and Laravel (POST /apps/{id}/events) use this Service.
+# The HTTP API (/apps/*) is signed with REVERB_APP_SECRET and is never routed publicly.
+apiVersion: v1
+kind: Service
+metadata:
+  name: reverb
+  labels:
+    app.kubernetes.io/name: reverb
+spec:
+  selector:
+    app.kubernetes.io/name: reverb
+  ports:
+    - name: ws
+      port: 8080
+      targetPort: ws
+      appProtocol: kubernetes.io/ws
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: reverb
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: reverb
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    # Scaling down drops sockets (clients reconnect): be slow and gentle about it
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: reverb
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reverb

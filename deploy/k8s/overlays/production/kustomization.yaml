@@ -1,0 +1,57 @@
+# Production template: replace every example.com / registry value, then
+#   kubectl apply -k deploy/k8s/overlays/production
+#
+# Expected in the cluster beforehand:
+#   - Envoy Gateway + its GatewayClass "eg" (scripts/kind-up.sh shows the install)
+#   - cert-manager with Gateway API support, and a ClusterIssuer "letsencrypt"
+#   - metrics-server (HPAs)
+#   - Secret "app-secrets" in namespace workspace (keys: overlays/local/secrets.example.env
+#     plus PASSPORT_PRIVATE_KEY / PASSPORT_PUBLIC_KEY), synced from your secret manager, e.g.
+#     an External Secrets Operator ExternalSecret. Never commit it.
+#   - Managed PostgreSQL (with pg_trgm allowed, it is a trusted extension) and Redis
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Also set here, not only in base: components and generators added at this level would
+# otherwise land in the default namespace
+namespace: workspace
+
+resources:
+  - ../../base
+  - https-redirect.yaml
+
+components:
+  - ../../components/envoy-gateway
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_URL=https://app.example.com
+      - FRONTEND_URL=https://app.example.com
+      - CORS_ALLOWED_ORIGINS=https://app.example.com
+      - REVERB_ALLOWED_ORIGINS=app.example.com
+      - REVERB_APP_KEY=replace-with-public-key
+      - DB_HOST=workspace.cluster-xxxx.eu-central-1.rds.amazonaws.com
+      - DB_SSLMODE=require
+      - REDIS_HOST=master.workspace.xxxx.euc1.cache.amazonaws.com
+      - REDIS_SCHEME=tls
+      - MAIL_MAILER=smtp
+      - MAIL_HOST=smtp.example.com
+      - MAIL_PORT=587
+      - MAIL_FROM_ADDRESS=no-reply@example.com
+
+images:
+  - name: laravel-vue/app
+    newName: registry.example.com/workspace/app
+    newTag: "1.0.0"
+  - name: laravel-vue/frontend
+    newName: registry.example.com/workspace/frontend
+    newTag: "1.0.0"
+
+patches:
+  - path: gateway-tls.yaml
+  - target:
+      kind: HTTPRoute
+      name: workspace
+    path: route-https.yaml
