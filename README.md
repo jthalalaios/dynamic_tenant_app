@@ -27,6 +27,7 @@ Both share authentication, role-based access control, team administration, a rea
   - [Themes, languages and time zones](#themes-languages-and-time-zones)
 - [API overview](#api-overview)
 - [Project structure](#project-structure)
+- [Scaling and Kubernetes](#scaling-and-kubernetes)
 - [Development](#development)
 - [Notes](#notes)
 
@@ -39,8 +40,9 @@ Both share authentication, role-based access control, team administration, a rea
 - **Fine-grained permissions.** 30 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
 - **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
-- **Production-minded Docker stack.** Migrations run on every boot, there are health-checked service dependencies, and nginx proxies the websocket.
-- **Tested.** 105 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Production-minded Docker stack.** Migrations run on every boot, there are health-checked service dependencies, and nginx load-balances websockets across two Reverb nodes (Redis pub/sub).
+- **Built for 100k+ users.** Indexed, column-selective queries; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
+- **Tested.** 118 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -82,9 +84,9 @@ flowchart LR
 | `vue3-frontend` | Vite dev server for the SPA | `5173` |
 | `nginx` | Serves the API and proxies websockets (`/app/*`) to Reverb | `8080` |
 | `laravel-app` | PHP-FPM. On boot it installs dependencies if needed, runs migrations, syncs permissions, seeds on first boot, and starts the queue worker and scheduler | – |
-| `reverb` | WebSocket server, built from the same image as `laravel-app` | via nginx |
+| `reverb` | WebSocket servers (`REVERB_REPLICAS`, default 2), built from the same image as `laravel-app`; nginx balances sockets across them, Redis pub/sub connects them | via nginx |
 | `postgres` | Database | `5438` |
-| `redis-alpine` | Redis | `6379` |
+| `redis-alpine` | Redis (password protected): cache, queue, sessions, rate limits, Reverb pub/sub | `127.0.0.1:6379` |
 | `vue3-doctor`, `vue3-market` | Optional standalone single-theme frontends (`--profile standalone`) | `5174`, `5175` |
 
 `laravel-app` only reports *healthy* once migrations have succeeded and PHP-FPM is listening, and nginx and Reverb wait for that.
@@ -333,6 +335,25 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 ```
 
 ---
+
+## Scaling and Kubernetes
+
+The app is sized for workspaces with 100,000+ members. Measured on the compose stack with 100k seeded users (50k per workspace):
+
+| Query | Plan | Time |
+|---|---|---|
+| Team list, page 1 (`/admin/users`) | index scan `users_tenant_name_id_index` | 0.14 ms |
+| Team list, page 3,300 of 3,334 | same index, offset 49,485 | 25 ms |
+| Team list total (`COUNT(*)`) | index-only scan | 9 ms |
+| Search name / email `ILIKE '%…%'` | trigram GIN indexes (`pg_trgm`) | 10 ms |
+| Chat directory page, any depth (`/chat/members`) | keyset (cursor) on the same index | 0.4–0.6 ms (was 122 ms) |
+
+- **Queries** read only the columns the resources render, ordered by `(name, id)` so pages never overlap when names repeat.
+- **Pagination**: offset pages with totals for the team table, cursor pages (`meta.next_cursor`, no `COUNT`) for the chat member directory, which loads as you scroll and searches on the server. Online members come from the presence channel.
+- **Redis** holds every piece of shared state, so any number of API and Reverb processes can run side by side.
+- **Seed test users**: `docker compose exec laravel-app php artisan users:bulk-seed 100000` (idempotent: reruns top up to N; refuses production without `--force`). Every seeded member's password is `password`.
+
+**Kubernetes**: production images (`deploy/docker/`) and Kustomize manifests (`deploy/k8s/`) run the API, Reverb, workers, scheduler and SPA as separate, autoscaled, hardened workloads behind a Gateway API load balancer (Envoy Gateway), with Redis pub/sub between Reverb pods. See **[deploy/k8s/README.md](deploy/k8s/README.md)**; `deploy/k8s/scripts/kind-up.sh` brings it all up on a local kind cluster.
 
 ## Development
 

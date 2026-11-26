@@ -41,6 +41,10 @@ RUN apt-get update && apt-get install -y \
         pdo pdo_pgsql pgsql mbstring bcmath exif pcntl gd zip intl \
     && pecl install redis \
     && docker-php-ext-enable redis \
+    # ext-ev: Reverb's event loop on epoll. Without it ReactPHP falls back to stream_select,
+    # which cannot watch more than 1024 sockets per process
+    && pecl install ev \
+    && docker-php-ext-enable ev \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

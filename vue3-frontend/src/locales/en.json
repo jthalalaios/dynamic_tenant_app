@@ -551,6 +551,10 @@
       "rolesHint": "Only {roles} (and administrators) can see this room.",
       "pickRoles": "Choose roles",
       "defaultFixed": "The Global room is always open to the whole team."
-    }
+    },
+    "searchMembers": "Search members",
+    "loadMoreMembers": "Load more",
+    "noMembersFound": "No members found.",
+    "loadingMembers": "Loading members…"
   }
 }

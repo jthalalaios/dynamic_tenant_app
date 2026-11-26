@@ -30,6 +30,14 @@ services:
       - AUTH_VERIFY_EMAIL=${AUTH_VERIFY_EMAIL:-true}
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Shared state lives in Redis, so any number of app / reverb processes see the same
+      # cache (ACL snapshots, rate limits, scheduler + deploy locks), queue and sessions
+      - CACHE_STORE=redis
+      - QUEUE_CONNECTION=redis
+      - SESSION_DRIVER=redis
+      # PHP-FPM is only reachable through nginx, which overwrites X-Forwarded-For
+      - TRUSTED_PROXIES=*
       # Realtime (live chat): Laravel publishes events to the reverb container over the
       # internal network; browsers reach the same server through nginx (/app/*)
       - BROADCAST_CONNECTION=reverb
@@ -41,7 +49,15 @@ services:
       - REVERB_SCHEME=http
       - REVERB_SERVER_HOST=0.0.0.0
       - REVERB_SERVER_PORT=8080
-      - REVERB_ALLOWED_ORIGINS=${REVERB_ALLOWED_ORIGINS:-*}
+      # Browser origins allowed to open a websocket (hosts, comma separated; never * outside dev)
+      - REVERB_ALLOWED_ORIGINS=${REVERB_ALLOWED_ORIGINS:-localhost}
+      # Several reverb replicas: each publishes what it receives to Redis and delivers what
+      # the others publish, so a message reaches every socket whichever node holds it
+      - REVERB_SCALING_ENABLED=true
+      # Caps client-sent messages (typing whispers, pings) per connection
+      - REVERB_APP_RATE_LIMITING_ENABLED=true
+      - REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS=${REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS:-60}
+      - REVERB_APP_RATE_LIMIT_DECAY_SECONDS=${REVERB_APP_RATE_LIMIT_DECAY_SECONDS:-60}
     volumes: &laravel-volumes
       - ./laravel-app:/var/www/html
       # Laravel logs (storage/logs/laravel.log) live in a named volume
@@ -69,10 +85,15 @@ services:
   # started after it is healthy, so vendor/ is installed and migrations have run.
   # It only relays messages: channel auth and event publishing run in laravel-app. Restart it
   # after changing config/reverb.php or REVERB_* values: `docker compose restart reverb`
+  #
+  # Runs as REVERB_REPLICAS nodes (no container_name, so compose can scale it): nginx balances
+  # browser sockets across them, Laravel publishes to any of them (`reverb` resolves to all),
+  # and Redis pub/sub fans every message out to all nodes. `docker compose up --scale reverb=3`
   reverb:
     image: laravel-vue-app:local
     pull_policy: never
-    container_name: reverb
+    deploy:
+      replicas: ${REVERB_REPLICAS:-2}
     working_dir: /var/www/html
     restart: unless-stopped
     user: www-data
@@ -86,7 +107,8 @@ services:
       laravel-app:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]
+      # Reverb's own health route: the event loop is serving HTTP, not just the port open
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8080/up') === false ? 1 : 0);"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -184,7 +206,8 @@ services:
       - POSTGRES_USER=${POSTGRES_DB_USERNAME}
       - POSTGRES_PASSWORD=${POSTGRES_DB_PASSWORD}
     ports:
-      - "${POSTGRES_DB_HOST_PORT}:${POSTGRES_DB_PORT}"
+      # Loopback only: reachable from this machine's tools, not from the network
+      - "127.0.0.1:${POSTGRES_DB_HOST_PORT}:${POSTGRES_DB_PORT}"
     volumes:
       - ./configuration/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
       - type: volume
@@ -199,18 +222,22 @@ services:
       retries: 5
          
   redis-alpine:
-    image: redis:alpine
+    # Pinned: an unpinned tag silently jumps versions (and Redis cannot load newer data files)
+    image: redis:8.10.3-alpine
     container_name: redis-alpine
     restart: always
-    command: redis-server 
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    # AOF so queued jobs survive a restart; a password, as every app process can reach it
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
     ports:
-      - "${REDIS_HOST_PORT}:${REDIS_PORT}"
+      - "127.0.0.1:${REDIS_HOST_PORT}:${REDIS_PORT}"
     volumes:
       - redis-data:/data
     networks:
       - laravel-vue3-app-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -227,7 +254,8 @@ services:
     depends_on:
       laravel-app:
         condition: service_healthy
-      # Proxies websockets to it (resolved per request, so nginx survives reverb restarts)
+      # Balances websockets across its replicas (the upstream re-resolves `reverb` via DNS,
+      # so nginx survives reverb restarts and scaling)
       reverb:
         condition: service_started
     networks:

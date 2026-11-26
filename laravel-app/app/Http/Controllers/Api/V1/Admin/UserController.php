@@ -18,6 +18,14 @@ class UserController extends Controller implements HasMiddleware
 {
     use ResourcePermissions;
 
+    /** Columns UserResource renders, so list pages never read password hashes or tokens */
+    private const LIST_COLUMNS = [
+        'users.id', 'users.tenant_id', 'users.name', 'users.email', 'users.timezone', 'users.locale',
+        'users.is_active', 'users.last_login_at', 'users.created_at',
+    ];
+
+    private const ROLE_COLUMNS = ['roles.id', 'roles.name', 'roles.slug', 'roles.description', 'roles.is_admin', 'roles.is_system'];
+
     public function __construct(private readonly UserService $users) {}
 
     public static function middleware(): array
@@ -25,15 +33,22 @@ class UserController extends Controller implements HasMiddleware
         return self::permissionMiddleware('users');
     }
 
+    /**
+     * Only the columns UserResource renders are read. Ordered by (name, id) so pages stay
+     * stable when names repeat; both match the users_tenant_name_id_index, and the search
+     * is served by the trigram indexes (see the add_user_scaling_indexes migration).
+     */
     public function index(Request $request): AnonymousResourceCollection
     {
         $users = User::query()
-            ->with('roles')
-            ->when($request->string('search')->trim()->value(), fn ($q, string $term) => $q->where(
-                fn ($q) => $q->whereLike('name', "%{$term}%")->orWhereLike('email', "%{$term}%")
+            ->select(self::LIST_COLUMNS)
+            ->with(['roles' => fn ($q) => $q->select(self::ROLE_COLUMNS)])
+            ->when($request->string('search')->trim()->limit(100, '')->value(), fn ($q, string $term) => $q->where(
+                fn ($q) => $q->whereLike('users.name', "%{$term}%")->orWhereLike('users.email', "%{$term}%")
             ))
             ->when($request->filled('role_id'), fn ($q) => $q->whereHas('roles', fn ($q) => $q->whereKey($request->integer('role_id'))))
-            ->orderBy('name')
+            ->orderBy('users.name')
+            ->orderBy('users.id')
             ->paginate($this->perPage($request));
 
         return UserResource::collection($users);

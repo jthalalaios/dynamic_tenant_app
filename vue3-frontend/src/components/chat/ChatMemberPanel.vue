@@ -5,9 +5,25 @@
       <Button icon="pi pi-times" text rounded size="small" class="members__close" :aria-label="t('chat.hideMembers')" @click="emit('close')" />
     </header>
 
-    <div class="members__scroll">
+    <div class="members__search">
+      <IconField>
+        <InputIcon class="pi pi-search" />
+        <InputText
+          v-model="search"
+          type="search"
+          size="small"
+          maxlength="100"
+          :placeholder="t('chat.searchMembers')"
+          :aria-label="t('chat.searchMembers')"
+          fluid
+          @input="onSearch"
+        />
+      </IconField>
+    </div>
+
+    <div ref="scroller" class="members__scroll">
       <section v-for="group in groups" :key="group.key" class="members__group">
-        <h3>{{ group.label }} — {{ group.members.length }}</h3>
+        <h3>{{ group.label }}<template v-if="group.count !== null"> — {{ group.count }}</template></h3>
         <ul>
           <li v-for="member in group.members" :key="member.id" :class="['member', { 'member--away': group.key === 'offline' }]">
             <ChatAvatar :member="member" size="sm" :online="presenceKnown ? group.key === 'online' : undefined" />
@@ -36,6 +52,21 @@
           </li>
         </ul>
       </section>
+
+      <p v-if="directory?.loaded && !groups.length" class="muted small members__empty">{{ t('chat.noMembersFound') }}</p>
+
+      <!-- Next directory page: loaded when this scrolls into view, or on click -->
+      <div ref="sentinel" class="members__more">
+        <Button
+          v-if="directory?.nextCursor"
+          :label="t('chat.loadMoreMembers')"
+          :loading="directory.loading"
+          text
+          size="small"
+          @click="chat.loadMoreMembers(room.id)"
+        />
+        <i v-else-if="directory?.loading" class="pi pi-spin pi-spinner muted" :aria-label="t('chat.loadingMembers')"></i>
+      </div>
 
       <section v-if="isModerator" class="members__group members__mod">
         <h3><i class="pi pi-volume-off" aria-hidden="true"></i> {{ t('chat.mutedMembers') }} — {{ chat.liveMutes.length }}</h3>
@@ -68,9 +99,12 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
+import IconField from 'primevue/iconfield'
+import InputIcon from 'primevue/inputicon'
+import InputText from 'primevue/inputtext'
 import Menu from 'primevue/menu'
 import type { MenuItem } from 'primevue/menuitem'
 import ChatAvatar from './ChatAvatar.vue'
@@ -101,18 +135,65 @@ const isModerator = computed(() => access.isAdmin || access.can('chat.mute'))
 /** Without a live connection we cannot tell who is online, so everyone is listed together */
 const presenceKnown = computed(() => chat.status === 'connected')
 
-const groups = computed(() => {
-  // Only the members who may enter this room (its audience)
-  const all = [...chat.membersFor(props.room.id)].sort((a, b) => Number(b.is_admin) - Number(a.is_admin) || a.name.localeCompare(b.name))
-  if (!presenceKnown.value) return [{ key: 'all', label: t('chat.members'), members: all }]
+const directory = computed(() => chat.membersFor(props.room.id))
+const search = ref(directory.value?.search ?? '')
 
-  const onlineIds = new Set((chat.online[props.room.id] ?? []).map((m) => m.id))
-  const online = all.filter((m) => onlineIds.has(m.id))
-  const offline = all.filter((m) => !onlineIds.has(m.id))
+function byRank(a: ChatMember, b: ChatMember): number {
+  return Number(b.is_admin) - Number(a.is_admin) || a.name.localeCompare(b.name)
+}
+
+/**
+ * Online: everyone in the room's presence channel (cluster wide, from Reverb), filtered by the
+ * search on this side. Offline: the directory pages loaded so far (alphabetical, from the API),
+ * minus whoever is online. The directory has no total: counting 100k members per page is
+ * exactly the cost keyset pagination avoids.
+ */
+const groups = computed(() => {
+  const listed = directory.value?.items ?? []
+  if (!presenceKnown.value) return listed.length ? [{ key: 'all', label: t('chat.members'), count: null, members: listed }] : []
+
+  const term = search.value.trim().toLocaleLowerCase()
+  const online = (chat.online[props.room.id] ?? []).filter((m) => !term || m.name.toLocaleLowerCase().includes(term)).sort(byRank)
+  const onlineIds = new Set(online.map((m) => m.id))
+  const offline = listed.filter((m) => !onlineIds.has(m.id))
   return [
-    { key: 'online', label: t('chat.online'), members: online },
-    { key: 'offline', label: t('chat.offline'), members: offline }
+    { key: 'online', label: t('chat.online'), count: online.length as number | null, members: online },
+    { key: 'offline', label: t('chat.offline'), count: null, members: offline }
   ].filter((g) => g.members.length)
+})
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+function onSearch(): void {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => void chat.loadMembers(props.room.id, search.value), 300)
+}
+
+// Another room: show its own search
+watch(
+  () => props.room.id,
+  () => {
+    clearTimeout(searchTimer)
+    search.value = directory.value?.search ?? ''
+  }
+)
+
+// Infinite scroll: fetch the next page when the end of the list comes into view
+const scroller = ref<HTMLElement | null>(null)
+const sentinel = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | null = null
+onMounted(() => {
+  if (!sentinel.value || typeof IntersectionObserver === 'undefined') return
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) void chat.loadMoreMembers(props.room.id)
+    },
+    { root: scroller.value, rootMargin: '200px' }
+  )
+  observer.observe(sentinel.value)
+})
+onUnmounted(() => {
+  observer?.disconnect()
+  clearTimeout(searchTimer)
 })
 
 function muteLabel(mute: ChatMute): string {
@@ -161,6 +242,18 @@ function openMenu(event: Event, member: ChatMember): void {
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--muted);
+}
+.members__search {
+  padding: 0 0.75rem 0.25rem;
+}
+.members__empty {
+  margin: 1rem 0.4rem;
+}
+.members__more {
+  display: flex;
+  justify-content: center;
+  min-height: 1px;
+  padding: 0.5rem 0;
 }
 .members__scroll {
   flex: 1;

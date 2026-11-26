@@ -39,8 +39,12 @@ export function connectRealtime(): ReverbEcho | null {
     return null
   }
 
-  const scheme = (env.VITE_REVERB_SCHEME || 'http').toLowerCase()
-  const port = Number(env.VITE_REVERB_PORT) || (scheme === 'https' ? 443 : 80)
+  // No VITE_REVERB_HOST: the socket is served by the same origin as the page (behind the
+  // Kubernetes gateway, /app is routed to Reverb), so its scheme and port are the page's too
+  const sameOrigin = !env.VITE_REVERB_HOST
+  const scheme = (env.VITE_REVERB_SCHEME || (sameOrigin ? window.location.protocol.replace(':', '') : 'http')).toLowerCase()
+  const port =
+    Number(env.VITE_REVERB_PORT) || (sameOrigin ? Number(window.location.port) : 0) || (scheme === 'https' ? 443 : 80)
 
   echo = new Echo({
     broadcaster: 'reverb',

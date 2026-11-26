@@ -52,6 +52,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // otherwise /patients/{id} could load another tenant's record.
         $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: ResolveTenant::class);
 
+        // Behind nginx / the ingress (proxies listed in config/trustedproxy.php): read the client
+        // IP and https scheme only. Host, port and prefix always come from the request itself,
+        // so a forged X-Forwarded-Host can never steer generated URLs.
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO);
+
         // Pure token API: unauthenticated requests get a 401, never a redirect to a login page
         $middleware->redirectGuestsTo(fn () => null);
     })

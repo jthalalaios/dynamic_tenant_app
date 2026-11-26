@@ -1,0 +1,50 @@
+# Zero-trust ingress inside the namespace: nothing reaches a pod unless allowed below.
+# (Datastore rules: components/datastores. Requires a CNI that enforces NetworkPolicy.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# The gateway's Envoy proxies (their namespace is set by the overlay's component) may reach
+# the three edge workloads, on their serving port only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-to-edge
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["api", "reverb", "frontend"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+# Laravel publishes broadcast events to Reverb's HTTP API (signed with the app secret)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-publishers-to-reverb
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: reverb
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              workspace.app/reverb-publisher: "true"
+      ports:
+        - port: 8080
+          protocol: TCP

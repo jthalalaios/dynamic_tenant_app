@@ -22,6 +22,18 @@ export interface ChatMutePayload {
   reason?: string | null
 }
 
+export interface ChatMemberQuery {
+  room?: number
+  search?: string
+  cursor?: string | null
+  per_page?: number
+}
+
+export interface ChatMemberPage {
+  data: ChatMember[]
+  meta: { per_page: number; next_cursor: string | null }
+}
+
 /** Mirrors ChatMute::DURATIONS on the API (15m, 1h, 24h, 7d) */
 export const CHAT_MUTE_DURATIONS = [15, 60, 1440, 10080] as const
 
@@ -47,8 +59,11 @@ export const chatApi = {
     http.post<Resource<ChatMessage>>(`/chat/rooms/${roomId}/messages`, { body }).then((r) => r.data),
   deleteMessage: (id: number) => http.delete(`/chat/messages/${id}`),
 
-  /** Members who can chat; with a room, only those who may enter it */
-  members: (roomId?: number) => http.get<{ data: ChatMember[] }>('/chat/members', { room: roomId }).then((r) => r.data),
+  /**
+   * Directory of the members who can chat; with a room, only those who may enter it.
+   * Keyset paginated (workspaces can hold 100k+ members): pass meta.next_cursor back as `cursor`.
+   */
+  members: (params: ChatMemberQuery = {}) => http.get<ChatMemberPage>('/chat/members', { ...params }),
 
   mutes: () => http.get<{ data: ChatMute[] }>('/chat/mutes').then((r) => r.data),
   mute: (payload: ChatMutePayload) => http.post<Resource<ChatMute>>('/chat/mutes', payload).then((r) => r.data),
