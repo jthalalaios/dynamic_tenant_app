@@ -6,12 +6,12 @@ websocket pub/sub across Reverb replicas.
 ```
 deploy/
 ├── docker/                    production images
-│   ├── app.Dockerfile         PHP 8.5 FPM on Alpine (~294 MB, uid 82): api, init, worker, scheduler, reverb
-│   └── frontend.Dockerfile    Vue SPA on unprivileged nginx
+│   ├── app.Dockerfile         PHP 8.6 FPM on Alpine 3.24 (~316 MB, uid 82): api, init, worker, scheduler, reverb
+│   └── frontend.Dockerfile    Vue SPA built with Node 24, served by unprivileged nginx 1.31
 └── k8s/
     ├── base/                  the app (portable: any Gateway API implementation)
     ├── components/
-    │   ├── datastores/        in-cluster PostgreSQL + Redis (local / staging only)
+    │   ├── datastores/        in-cluster PostgreSQL 19 + Redis 8.12 (local / staging only)
     │   └── envoy-gateway/     edge hardening for Envoy Gateway
     ├── overlays/
     │   ├── local/             kind: everything in the cluster, http://localhost:8088
@@ -47,11 +47,13 @@ flowchart LR
 | Concern | Decision |
 |---|---|
 | Load balancer | Gateway API + **Envoy Gateway**. ingress-nginx was retired by Kubernetes (maintenance ended March 2026), so it is not used. One origin serves `/api`, `/app` (socket) and `/`: no CORS, and the socket shares the page's TLS. |
-| Websocket scale-out | `REVERB_SCALING_ENABLED=true`: every Reverb pod publishes to Redis and delivers what the others publish. Presence rosters are gathered from all pods (verified in Reverb 1.12's source and end to end). **No sticky sessions needed**: any pod can hold any socket. |
+| Websocket scale-out | `REVERB_SCALING_ENABLED=true`: every Reverb pod publishes to Redis and delivers what the others publish. Presence rosters are gathered from all pods (verified end to end on PHP 8.6 / Reverb 1.14, with the app's pub/sub handler fix: `app/Reverb/PubSubIncomingMessageHandler.php`). **No sticky sessions needed**: any pod can hold any socket. |
 | Reverb capacity | `ext-ev` (epoll) is in the image; PHP's default `stream_select` stops at 1,024 sockets. The pod raises its `nofile` soft limit, which containerd 2.x sets to 1,024. |
 | Migrations with N replicas | Init container `php artisan app:deploy`, serialized by a Redis lock: one pod migrates, the rest wait, then find nothing to do. The users indexes are built `CONCURRENTLY` (no write lock on a live table). |
 | Scheduler | One replica (`Recreate`), and every task is `onOneServer()`, so overlapping pods never double-run a job. |
 | Shared state | Cache, rate limits, ACL snapshots, locks, queue and sessions all live in Redis, so the API is stateless and scales freely. |
+| Redis client | `predis/predis` (`REDIS_CLIENT=predis`). No stable phpredis release builds on PHP 8.6 yet (6.3.0 fails, 6.4.0 is an RC). Reverb's pub/sub uses its own async client either way. |
+| PHP extensions | PHP 8.6 images no longer ship PECL or `mbstring`: `mbstring` is compiled from the PHP sources, `ev` is installed with [PIE](https://github.com/php/pie). |
 | Token signing | Passport keys come from the Secret. Keys generated per pod would make a token issued by one pod invalid on the next. |
 | Client IP | Envoy appends the client address to `X-Forwarded-For`, and Laravel trusts only its own hop (`TRUSTED_PROXIES`, X-Forwarded-For/-Proto only). Otherwise every user would share the load balancer's IP in the per-IP login limits. |
 
@@ -91,11 +93,23 @@ kubectl -n workspace exec deploy/api -c php -- php artisan users:bulk-seed 10000
 HPAs need [metrics-server](https://github.com/kubernetes-sigs/metrics-server). Without it they
 keep the minimum replicas.
 
+**Upgrading from PostgreSQL 18.** The in-cluster `postgres` StatefulSet runs 19. A volume created
+by 18 is refused on purpose ("there appears to be PostgreSQL data in …"): major versions do not
+share a data format. For a local cluster with throwaway data, delete the claim
+(`kubectl -n workspace delete pvc data-postgres-0`) and rerun `kind-up.sh`; otherwise dump with
+the old image and restore into 19 (`pg_dump -Fc` / `pg_restore --no-owner`), as
+`configuration/postgres/upgrade-major.sh` does for compose.
+
 ## Production
 
-1. Build and push the images (CI):
+1. Build and push the images (CI). No lock files are versioned: each build resolves
+   `composer.json` / `package.json` and fails on known advisories, so build releases with
+   `--no-cache` and run the tests against the image you ship. PIE downloads the `ev` sources from
+   GitHub; on shared CI runners pass a token so anonymous API rate limits never fail the build
+   (optional):
    ```bash
-   docker build -f deploy/docker/app.Dockerfile -t registry.example.com/workspace/app:1.0.0 .
+   docker build -f deploy/docker/app.Dockerfile --secret id=github_token,env=GITHUB_TOKEN \
+     -t registry.example.com/workspace/app:1.0.0 .
    docker build -f deploy/docker/frontend.Dockerfile \
      --build-arg VITE_REVERB_APP_KEY=<public key> -t registry.example.com/workspace/frontend:1.0.0 .
    ```

@@ -4,9 +4,11 @@
 !laravel-app/
 !deploy/docker/
 
-# Rebuilt by the vendor stage; host copies would be merged over it
+# Rebuilt / resolved by the vendor stage; host copies would be merged over it
 laravel-app/vendor
 laravel-app/node_modules
+laravel-app/composer.lock
+laravel-app/package-lock.json
 
 # Secrets and runtime state never enter the image
 laravel-app/.env

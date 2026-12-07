@@ -1,0 +1,7 @@
+# Database dumps (configuration/postgres/upgrade-major.sh)
+/backups/
+
+# Dependency lock files are not versioned: they are resolved from composer.json / package.json
+# when the images build and when the containers start (see README, "Dependencies")
+composer.lock
+package-lock.json

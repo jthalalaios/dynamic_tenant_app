@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Authorization\PermissionRegistry;
 use App\Models\User;
+use App\Reverb\PubSubIncomingMessageHandler;
 use App\Services\Chat\ChatDirectory;
 use App\Support\ClientContext;
 use App\Tenancy\TenantContext;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Passport\Passport;
+use Laravel\Reverb\Servers\Reverb\Contracts\PubSubIncomingMessageHandler as PubSubIncomingMessageHandlerContract;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -34,6 +36,10 @@ class AppServiceProvider extends ServiceProvider
 
         // Token-only API: the OAuth authorization server routes are not exposed
         Passport::ignoreRoutes();
+
+        // Reverb registers its own handler with singletonIf(), so this one wins: it keeps the
+        // multi-node pub/sub (presence rosters, metrics) working on PHP 8.6
+        $this->app->singleton(PubSubIncomingMessageHandlerContract::class, PubSubIncomingMessageHandler::class);
     }
 
     /**

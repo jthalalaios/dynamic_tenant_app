@@ -145,7 +145,8 @@ return [
 
     'redis' => [
 
-        'client' => env('REDIS_CLIENT', 'phpredis'),
+        // predis (pure PHP): no stable phpredis release supports PHP 8.6 yet
+        'client' => env('REDIS_CLIENT', 'predis'),
 
         'options' => [
             'cluster' => env('REDIS_CLUSTER', 'redis'),
@@ -155,8 +156,9 @@ return [
 
         'default' => [
             'url' => env('REDIS_URL'),
-            // "tls" for managed Redis with in-transit encryption (ElastiCache, Memorystore)
-            'scheme' => env('REDIS_SCHEME'),
+            // "tls" for managed Redis with in-transit encryption (ElastiCache, Memorystore).
+            // Never null: predis has no default and rejects an empty scheme
+            'scheme' => env('REDIS_SCHEME', 'tcp'),
             'host' => env('REDIS_HOST', '127.0.0.1'),
             'username' => env('REDIS_USERNAME'),
             'password' => env('REDIS_PASSWORD'),
@@ -170,8 +172,9 @@ return [
 
         'cache' => [
             'url' => env('REDIS_URL'),
-            // "tls" for managed Redis with in-transit encryption (ElastiCache, Memorystore)
-            'scheme' => env('REDIS_SCHEME'),
+            // "tls" for managed Redis with in-transit encryption (ElastiCache, Memorystore).
+            // Never null: predis has no default and rejects an empty scheme
+            'scheme' => env('REDIS_SCHEME', 'tcp'),
             'host' => env('REDIS_HOST', '127.0.0.1'),
             'username' => env('REDIS_USERNAME'),
             'password' => env('REDIS_PASSWORD'),

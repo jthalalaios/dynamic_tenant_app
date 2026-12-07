@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:18.6-alpine3.24
+          image: postgres:19.0-alpine3.24
           # API replicas × PHP_FPM_MAX_CHILDREN + workers must stay below max_connections
           # (10 × 16 + 5 + 1 = 166 at the HPA maximums). Beyond that, add PgBouncer.
           args: ["-c", "max_connections=250", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=768MB"]
@@ -62,7 +62,7 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 15
           volumeMounts:
-            # Postgres 18 images keep PGDATA under /var/lib/postgresql/18/docker
+            # Postgres 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker (19/docker)
             - { name: data, mountPath: /var/lib/postgresql }
             - { name: run, mountPath: /var/run/postgresql }
             - { name: tmp, mountPath: /tmp }
