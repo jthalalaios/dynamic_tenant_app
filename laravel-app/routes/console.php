@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\FetchExchangeRates;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -12,3 +13,7 @@ Artisan::command('inspire', function () {
 // still runs once; the lock lives in the shared cache store (Redis)
 Schedule::command('presence:close-stale')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 Schedule::command('passport:purge')->daily()->onOneServer();
+
+// Exchange rates against the base currency (EUR). Failed fetches retry on the queue after
+// 1 minute, 1 hour, 2 hours, then daily (config/currency.php), see App\Jobs\FetchExchangeRates
+Schedule::job(new FetchExchangeRates)->hourly()->onOneServer()->name('exchange-rates:fetch');

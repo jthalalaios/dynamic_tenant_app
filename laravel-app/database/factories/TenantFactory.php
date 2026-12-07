@@ -22,6 +22,7 @@ class TenantFactory extends Factory
             'type' => TenantType::Doctor,
             'timezone' => 'UTC',
             'locale' => 'en',
+            'currency' => 'EUR',
             'is_active' => true,
         ];
     }

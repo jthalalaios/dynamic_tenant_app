@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['name', 'slug', 'type', 'timezone', 'locale', 'settings', 'is_active'])]
+#[Fillable(['name', 'slug', 'type', 'timezone', 'locale', 'currency', 'settings', 'is_active'])]
 class Tenant extends Model
 {
     /** @use HasFactory<TenantFactory> */
@@ -39,6 +39,12 @@ class Tenant extends Model
     public function roles(): HasMany
     {
         return $this->hasMany(Role::class);
+    }
+
+    protected static function booted(): void
+    {
+        // In memory too, not only as the column default: services read it right after creating
+        static::creating(fn (self $tenant) => $tenant->currency ??= config('currency.base'));
     }
 
     public function isType(TenantType $type): bool

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Authorization\HasRoles;
+use App\Currency\Currency;
 use App\Notifications\Auth\ResetPasswordNotification;
 use App\Notifications\Auth\VerifyEmailNotification;
 use App\Tenancy\BelongsToTenant;
@@ -18,7 +19,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Passport\Contracts\OAuthenticatable;
 use Laravel\Passport\HasApiTokens;
 
-#[Fillable(['tenant_id', 'name', 'email', 'password', 'timezone', 'locale', 'is_active'])]
+#[Fillable(['tenant_id', 'name', 'email', 'password', 'timezone', 'locale', 'currency', 'is_active'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements HasLocalePreference, MustVerifyEmail, OAuthenticatable
 {
@@ -84,6 +85,20 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
         }
 
         return null;
+    }
+
+    /**
+     * Currency amounts are displayed in: their own choice, else their organisation's, else the base.
+     */
+    public function preferredCurrency(): string
+    {
+        foreach ([$this->currency, $this->tenant?->currency] as $currency) {
+            if (Currency::isSupported($currency)) {
+                return strtoupper($currency);
+            }
+        }
+
+        return Currency::base()->code;
     }
 
     /**

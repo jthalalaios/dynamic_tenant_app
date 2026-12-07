@@ -24,6 +24,8 @@ class SessionResource extends JsonResource
                 'email' => $this->email,
                 'timezone' => $this->timezone,
                 'locale' => $this->locale,
+                // Own choice only (null = the workspace's); the effective one is in `preferences`
+                'currency' => $this->currency,
                 'last_login_at' => to_user_timezone($this->last_login_at),
                 'email_verified_at' => to_user_timezone($this->email_verified_at),
                 // True while the app's features are locked behind email verification
@@ -38,6 +40,7 @@ class SessionResource extends JsonResource
             'preferences' => [
                 'timezone' => user_timezone($this->resource),
                 'locale' => app()->getLocale(),
+                'currency' => $this->preferredCurrency(),
             ],
         ];
     }

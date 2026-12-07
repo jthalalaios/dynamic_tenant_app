@@ -38,28 +38,47 @@
         <Column field="customer_name" :header="t('marketplace.orders.customer')" />
         <Column field="items_count" :header="t('marketplace.orders.items')" />
         <Column :header="t('marketplace.orders.total')">
-          <template #body="{ data }">{{ fmt.money(data.total_cents, data.currency) }}</template>
+          <template #body="{ data }"><MoneyAmount :cents="data.total_cents" :currency="data.currency" /></template>
         </Column>
         <Column :header="t('common.status')">
           <template #body="{ data }"><StatusTag kind="order" :status="data.status" /></template>
         </Column>
+        <Column :header="t('payments.column')">
+          <template #body="{ data }">
+            <StatusTag v-if="data.payment" kind="payment" :status="data.payment.status" />
+            <span v-else class="muted" aria-hidden="true">—</span>
+          </template>
+        </Column>
         <Column :header="t('common.actions')" headerClass="col-center" bodyClass="col-center">
           <template #body="{ data }">
-            <div v-if="$can('orders.update') && data.allowed_transitions.length" class="order-actions">
+            <div v-if="($can('orders.pay') && data.can_pay) || ($can('orders.update') && data.allowed_transitions.length)" class="order-actions">
               <Button
-                v-for="next in data.allowed_transitions"
-                :key="next"
+                v-if="$can('orders.pay') && data.can_pay"
                 size="small"
                 rounded
-                :outlined="next === 'cancelled'"
-                :severity="transitionStyle(next).severity"
-                :icon="transitionStyle(next).icon"
-                :label="t(`marketplace.orders.to.${next}`)"
-                :loading="busyKey === `${data.id}:${next}`"
-                :disabled="busyKey !== null && busyKey.startsWith(`${data.id}:`)"
+                severity="contrast"
+                icon="pi pi-credit-card"
+                :label="t('payments.payByCard')"
                 class="order-action"
-                @click="next === 'cancelled' ? confirmCancel(data) : setStatus(data, next)"
+                :disabled="busyKey !== null"
+                @click="openPay(data)"
               />
+              <template v-if="$can('orders.update')">
+                <Button
+                  v-for="next in data.allowed_transitions"
+                  :key="next"
+                  size="small"
+                  rounded
+                  :outlined="next === 'cancelled'"
+                  :severity="transitionStyle(next).severity"
+                  :icon="transitionStyle(next).icon"
+                  :label="t(`marketplace.orders.to.${next}`)"
+                  :loading="busyKey === `${data.id}:${next}`"
+                  :disabled="busyKey !== null && busyKey.startsWith(`${data.id}:`)"
+                  class="order-action"
+                  @click="next === 'cancelled' ? confirmCancel(data) : setStatus(data, next)"
+                />
+              </template>
             </div>
             <span v-else class="muted" aria-hidden="true">—</span>
           </template>
@@ -79,6 +98,11 @@
           <InputText id="customer_email" v-model="form.customer_email" type="email" :invalid="!!errors.first('customer_email')" fluid />
           <small v-if="errors.first('customer_email')" class="field-error">{{ errors.first('customer_email') }}</small>
         </div>
+        <div class="field">
+          <label>{{ t('marketplace.orders.billIn') }}</label>
+          <CurrencySelector v-model="form.currency" />
+          <small v-if="errors.first('currency')" class="field-error">{{ errors.first('currency') }}</small>
+        </div>
 
         <div class="field field--full">
           <label>{{ t('marketplace.orders.items') }}</label>
@@ -95,7 +119,7 @@
             >
               <template #option="{ option }">
                 <span>{{ option.name }}</span>
-                <span class="muted order-line__meta">{{ fmt.money(option.price_cents, option.currency) }} · {{ t('marketplace.orders.inStock', { count: option.stock }) }}</span>
+                <span class="muted order-line__meta">{{ fmt.money(option.price_cents, option.currency) }}<template v-if="convertedPrice(option)"> ({{ convertedPrice(option) }})</template> · {{ t('marketplace.orders.inStock', { count: option.stock }) }}</span>
               </template>
             </Select>
             <InputNumber v-model="line.quantity" :min="1" :max="1000" showButtons class="order-line__qty" />
@@ -104,7 +128,10 @@
           <small v-if="itemsError" class="field-error">{{ itemsError }}</small>
           <div class="order-footer">
             <Button :label="t('marketplace.orders.addLine')" icon="pi pi-plus" text size="small" @click="form.items.push({ product_id: null, quantity: 1 })" />
-            <strong v-if="estimatedTotal !== null">{{ t('marketplace.orders.total') }}: {{ estimatedTotal }}</strong>
+            <span v-if="estimatedTotal !== null" class="order-total">
+              <strong>{{ t('marketplace.orders.total') }}: {{ estimatedTotal.text }}</strong>
+              <small v-if="estimatedTotal.converted" class="muted">{{ t('marketplace.orders.convertedNote') }}</small>
+            </span>
           </div>
         </div>
       </form>
@@ -113,6 +140,16 @@
         <Button :label="t('marketplace.orders.place')" type="submit" form="order-form" :loading="saving" />
       </template>
     </Dialog>
+
+    <PaymentDialog
+      v-if="paying"
+      v-model:visible="payOpen"
+      :description="t('marketplace.orders.payTitle', { number: paying.number })"
+      :cents="paying.total_cents"
+      :currency="paying.currency"
+      :loading="payLoading"
+      @confirm="pay"
+    />
   </main>
 </template>
 
@@ -133,6 +170,11 @@ import Select from 'primevue/select'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
 import StatusTag from '../../components/shared/StatusTag.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
+import CurrencySelector from '../../components/shared/CurrencySelector.vue'
+import PaymentDialog from '../../components/shared/PaymentDialog.vue'
+import { useCurrencyStore, useUserStore } from '../../stores'
+import { usePayments } from '../../composables/usePayments'
 import { ordersApi, productsApi } from '../../api'
 import { usePaginatedList } from '../../composables/usePaginatedList'
 import { useNotify } from '../../composables/useNotify'
@@ -148,6 +190,8 @@ const confirm = useConfirm()
 const errors = useFormErrors()
 const fmt = useFormatters()
 const list = usePaginatedList(ordersApi.list, { search: '', status: '' as OrderStatus | '' })
+const user = useUserStore()
+const currencies = useCurrencyStore()
 
 const STATUSES: OrderStatus[] = ['pending', 'paid', 'shipped', 'delivered', 'cancelled']
 const statusOptions = computed(() => STATUSES.map((s) => ({ value: s, label: t(`status.order.${s}`) })))
@@ -203,11 +247,20 @@ function confirmCancel(order: Order) {
 const dialogOpen = ref(false)
 const saving = ref(false)
 const products = ref<StoreProduct[]>([])
+const workspaceCurrency = () => user.tenant?.currency ?? 'EUR'
 const form = reactive({
   customer_name: '',
   customer_email: '',
+  currency: workspaceCurrency(),
   items: [{ product_id: null as number | null, quantity: 1 as number | null }]
 })
+
+/** A product's price in the order's currency, when it is priced in another one */
+function convertedPrice(product: StoreProduct): string | null {
+  if (product.currency === form.currency) return null
+  const minor = currencies.convert(product.price_cents, product.currency, form.currency)
+  return minor === null ? null : `≈ ${fmt.money(minor, form.currency)}`
+}
 
 // Validation errors for any line (items.0.product_id, ...) or the whole list
 const itemsError = computed(() => Object.entries(errors.errors.value).find(([key]) => key === 'items' || key.startsWith('items.'))?.[1]?.[0])
@@ -217,13 +270,21 @@ const estimatedTotal = computed(() => {
     .map((line) => ({ product: products.value.find((p) => p.id === line.product_id), quantity: line.quantity ?? 0 }))
     .filter((l): l is { product: StoreProduct; quantity: number } => !!l.product)
   if (!lines.length) return null
-  const cents = lines.reduce((sum, l) => sum + l.product.price_cents * l.quantity, 0)
-  return fmt.money(cents, lines[0].product.currency)
+  // Same rule as the API: each unit price converted into the order's currency, then × quantity
+  let cents = 0
+  let converted = false
+  for (const l of lines) {
+    const unit = currencies.convert(l.product.price_cents, l.product.currency, form.currency)
+    if (unit === null) return { text: '—', converted: true }
+    converted ||= l.product.currency !== form.currency
+    cents += unit * l.quantity
+  }
+  return { text: fmt.money(cents, form.currency), converted }
 })
 
 async function openCreate() {
   errors.clear()
-  Object.assign(form, { customer_name: '', customer_email: '', items: [{ product_id: null, quantity: 1 }] })
+  Object.assign(form, { customer_name: '', customer_email: '', currency: workspaceCurrency(), items: [{ product_id: null, quantity: 1 }] })
   dialogOpen.value = true
   try {
     products.value = (await productsApi.list({ active: 1, per_page: 100 })).data
@@ -239,6 +300,7 @@ async function save() {
     const order = await ordersApi.create({
       customer_name: form.customer_name,
       customer_email: form.customer_email || null,
+      currency: form.currency,
       items: form.items
         .filter((line) => line.product_id !== null)
         .map((line) => ({ product_id: line.product_id as number, quantity: line.quantity ?? 1 }))
@@ -251,6 +313,26 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+
+// --- card payment -----------------------------------------------------------
+const payments = usePayments(() => list.load())
+const paying = ref<Order | null>(null)
+const payOpen = ref(false)
+const payLoading = ref(false)
+
+function openPay(order: Order) {
+  paying.value = order
+  payOpen.value = true
+}
+
+async function pay(currency: string) {
+  if (!paying.value) return
+  payLoading.value = true
+  const order = paying.value
+  // Leaves the page for the provider's checkout on success
+  await payments.start(() => ordersApi.pay(order.id, currency === order.currency ? null : currency))
+  payLoading.value = false
 }
 
 onMounted(async () => {
@@ -302,6 +384,11 @@ onMounted(async () => {
 .order-action:not(:disabled):hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 14px rgba(15, 23, 42, 0.12);
+}
+.order-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
 .order-footer {
   display: flex;

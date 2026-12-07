@@ -23,7 +23,17 @@ class AppointmentFactory extends Factory
             'duration_minutes' => 30,
             'reason' => fake()->randomElement(AppointmentReason::cases()),
             'status' => AppointmentStatus::Scheduled,
+            'fee_cents' => 0,
+            'currency' => 'EUR',
         ];
+    }
+
+    /**
+     * A billable visit (minor units of $currency).
+     */
+    public function withFee(int $feeCents = 5000, string $currency = 'EUR'): static
+    {
+        return $this->state(['fee_cents' => $feeCents, 'currency' => $currency]);
     }
 
     public function status(AppointmentStatus $status): static

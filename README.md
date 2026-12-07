@@ -37,12 +37,13 @@ Both share authentication, role-based access control, team administration, a rea
 
 - **Two products, one codebase.** The tenant type (`doctor` / `marketplace`) picks the menu, the features, the colours, and the email templates.
 - **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a chat-only **Member**; administrators promote them.
-- **Fine-grained permissions.** 30 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
+- **Fine-grained permissions.** 32 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
 - **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
 - **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub). Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
 - **Built for 100k+ users.** Indexed, column-selective queries; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
-- **Tested.** 122 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Multi-currency and card payments.** EUR base currency, per-user display currency with correct decimals per currency (JPY 0, KWD 3), hourly exchange rates, and a pluggable payment provider (Stripe by default) for orders and visit fees.
+- **Tested.** 169 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -89,8 +90,8 @@ flowchart LR
 |---|---|---|
 | `nginx` | Edge load balancer: the API (FastCGI) across the `laravel-app` replicas, websockets (`/app/*`) across the `reverb` replicas. Both upstreams re-resolve through Docker DNS, so scaling needs no reload | `8080` |
 | `laravel-app` | PHP-FPM API, `API_REPLICAS` containers (default 2). On boot each one takes a release lock shared by the replicas and runs the release once: dependencies if missing, Passport keys, migrations, permission sync, seed on first boot. Then FPM starts | via nginx |
-| `queue` | Redis queue worker (mail, broadcasts), recycled hourly | – |
-| `scheduler` | `schedule:work`: `presence:close-stale` every 5 minutes, `passport:purge` daily (both `onOneServer`) | – |
+| `queue` | Redis queue worker (mail, broadcasts, exchange-rate fetches), recycled hourly | – |
+| `scheduler` | `schedule:work`: `presence:close-stale` every 5 minutes, `exchange-rates:fetch` hourly, `passport:purge` daily (all `onOneServer`) | – |
 | `reverb` | WebSocket servers (`REVERB_REPLICAS`, default 2), same image as `laravel-app`; Redis pub/sub connects them | via nginx |
 | `vue3-frontend` | Vite dev server for the SPA (runs as the unprivileged `node` user) | `5173` |
 | `postgres` | PostgreSQL 19 | `127.0.0.1:5438` |
@@ -183,6 +184,13 @@ docker compose --profile standalone up -d
 | `AUTH_TOKEN_TTL_MINUTES` | `720` |
 | `AUTH_VERIFICATION_TTL_MINUTES` | `1440` |
 | `PRESENCE_TIMEOUT_MINUTES` | `5` |
+| `EXCHANGE_RATE_API_KEY` | – (exchangerate-api.com key; secret, keep it out of git) |
+| `EXCHANGE_RATE_STALE_AFTER_HOURS` | `48` (older rates are flagged `stale`, still used) |
+| `EXCHANGE_RATE_MAX_AGE_HOURS` | empty (optional hard limit: refuse conversions past it; empty = always use the last known rates) |
+| `EXCHANGE_RATE_CACHE_STORE` | default store (Redis in Docker / Kubernetes) |
+| `PAYMENT_PROVIDER` | `stripe` (default provider; a workspace can override it in `settings.payments.provider`) |
+| `PAYMENT_PROVIDERS_ENABLED` | `stripe` (comma-separated) |
+| `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET` | – (payments answer `503 payments_unavailable` until both are set) |
 
 Docker passes the database, Redis (`REDIS_CLIENT=predis`, cache / queue / sessions on Redis), Reverb and theme settings into the containers, and those override `laravel-app/.env`.
 
@@ -212,8 +220,8 @@ All permissions are defined in `config/permissions.php` and synced to the databa
 | Group | Permissions |
 |---|---|
 | Common | `users.*`, `roles.*`, `chat.view`, `chat.mute`, `chat.manage` |
-| Clinic | `patients.*`, `appointments.*` (including `appointments.check-in`), `presence.toggle`, `reports.view` |
-| Shop | `products.*`, `orders.view/create/update`, `marketing.view` |
+| Clinic | `patients.*`, `appointments.*` (including `appointments.check-in` and `appointments.pay`), `presence.toggle`, `reports.view` |
+| Shop | `products.*`, `orders.view/create/update/pay`, `marketing.view` |
 
 System roles created for every workspace:
 
@@ -231,15 +239,17 @@ Administrators can create custom roles from a permission matrix. System roles ca
 - **Dashboard:** today's numbers (scheduled, waiting, checked in, staff online) and the live visitor queue.
 - **Patients:** search, create, edit and soft-delete.
 - **Appointments:** booking, rescheduling and a status workflow (scheduled → checked in → in progress → completed, or cancelled / no-show), with the allowed transitions computed by the API.
-- **Check-in** requires the staff member to be **online**.
+- **Check-in** requires the staff member to be **online**. Guests on the public page must sign in before checking in; they're sent back to the appointments page afterwards.
+- **Visit fees:** an optional fee and currency per appointment, collected by card. The fee is locked once paid or while a payment is pending.
 - **Presence:** an online/offline (on-duty) switch with a heartbeat; stale sessions are closed by the scheduler every 5 minutes, and a "who's online" team view.
-- **Reports:** appointment totals by status and by reason over a chosen period.
+- **Reports:** appointment totals by status and by reason over a chosen period, plus fees collected (in EUR).
 
 ### Shop
 
 - **Dashboard:** products, active products, units in stock, low-stock items, today's orders, pending orders and revenue, plus recent orders and a low-stock list.
-- **Products:** catalogue with SKU, category, price, currency, stock and active flag.
-- **Orders:** placing an order checks stock and currency; the status workflow is pending → paid → shipped → delivered, or cancelled. Actions are colour-coded pill buttons, and cancelling asks for confirmation.
+- **Products:** catalogue with SKU, category, price, currency, stock and active flag. Prices are entered with the currency's own decimals.
+- **Guests** can browse the shop page, but adding to the cart requires signing in first.
+- **Orders:** placing an order checks stock and bills in the chosen currency (products in other currencies are converted at the current rate, and the EUR total and rate are kept on the order); orders can be paid by card; the status workflow is pending → paid → shipped → delivered, or cancelled. Actions are colour-coded pill buttons, and cancelling asks for confirmation.
 - **Insights:** best-selling products by units and revenue.
 
 ### Administration
@@ -298,6 +308,14 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 - **Language.** Emails are written in the recipient's language: theirs, otherwise the workspace's (`lang/{en,el}/mail.php`).
 - **Preview without sending** (local only): `http://localhost:8080/dev/mail/{verify-email|reset-password}/{doctor|marketplace}?lang=el&format=text`
 
+### Currencies, exchange rates and payments
+
+- **Base currency: EUR.** Reports, dashboards and revenue are totalled in EUR. Every amount is an integer in the currency's minor unit; `config/currency.php` lists the supported currencies and their decimals (JPY/KRW 0, KWD/BHD 3, the rest 2). Conversions use exact decimal math (brick/math) and round once.
+- **Per-user currency.** Users pick a display currency at sign-up, in Settings or in the navbar; amounts in other currencies show an "≈" estimate. Workspaces, users, products, orders and appointments each carry a currency.
+- **Exchange rates.** `FetchExchangeRates` runs hourly (`exchange-rates:fetch`, or `--queue`) against exchangerate-api.com, stored against EUR in `exchange_rates` and cached in Redis. A failed fetch is retried after 1 minute, 1 hour, 2 hours, then daily (7 tries), and a retry stops early if another run already refreshed the rates. **A failed fetch never touches the stored rates:** conversions keep using the last known rates, read from Redis (2-hour TTL), then the `exchange_rates` table, then a last-known copy in Redis when the database can't be read; a Redis outage just falls through to the database. Rates older than 48 hours are flagged `stale` and logged, not dropped; conversions only fail (`503 exchange_rate_unavailable`) when no rate was ever fetched, or past `EXCHANGE_RATE_MAX_AGE_HOURS` if you set one. Deploys fetch rates once if none exist.
+- **Payments.** `PaymentManager` picks the provider per workspace; Stripe Checkout is the default driver, and others can be added with `PaymentManager::extend()`. Checkout converts the amount, keeps the rate, reuses an open checkout with the same terms and is idempotent. Webhooks are signature-checked, applied once (`payment_webhook_events`), and a second successful capture for the same order or visit is flagged `needs_refund`. Cancelling an order or appointment expires its open checkouts.
+- **Local Stripe testing:** put test keys in `laravel-app/.env`, then `stripe listen --forward-to localhost:8080/api/v1/payments/webhooks/stripe` and use the printed `whsec_…` as `STRIPE_WEBHOOK_SECRET`.
+
 ### Themes, languages and time zones
 
 - **Multi-theme app.** Guests choose a theme; signing in locks it to the account's workspace type.
@@ -314,11 +332,13 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 
 | Prefix | Endpoints |
 |---|---|
-| `GET /app` | Public bootstrap: served themes, workspace names, languages, features |
+| `GET /app` | Public bootstrap: served themes, workspace names, languages, features, currencies |
+| `GET /exchange-rates` | Public: latest EUR-based rates for the supported currencies, with a `stale` flag |
+| `/payments` | `{payment}` (status), `POST webhooks/{provider}` (provider-signed, no token) |
 | `/auth` | `login`, `register`, `forgot-password`, `reset-password`, `email/verify/{id}/{hash}`, `me`, `logout`, `profile`, `email/resend` |
 | `/admin` | `users`, `roles` (REST), `permissions` |
-| `/doctor` | `dashboard`, `patients`, `appointments` (+ `check-in`, `status`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
-| `/marketplace` | `dashboard`, `products`, `orders` (+ `status`), `insights/top-products` |
+| `/doctor` | `dashboard`, `patients`, `appointments` (+ `check-in`, `status`, `payments`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
+| `/marketplace` | `dashboard`, `products`, `orders` (+ `status`, `payments`), `insights/top-products` |
 | `/chat` | `rooms` (+ `read`, `messages`), `messages/{id}`, `members`, `mutes` |
 | `POST /broadcasting/auth` | Websocket channel authorization (same token and workspace checks) |
 
@@ -387,7 +407,7 @@ The app is sized for workspaces with 100,000+ members. Measured on the compose s
 ## Development
 
 ```bash
-# Backend tests (in-memory SQLite, never touches the real database): 122 tests
+# Backend tests (in-memory SQLite, never touches the real database): 169 tests
 docker compose exec -u www-data laravel-app php artisan test
 
 # Dependency audits
@@ -425,8 +445,8 @@ docker compose logs -f laravel-app queue scheduler reverb
 | Image builds | Every build resolves from scratch and ignores any host lock file; production builds fail on known advisories (`composer audit`, `npm audit --audit-level=high`) |
 
 The version floors in `composer.json` / `package.json` are the versions this stack was tested with, so a fresh resolve never goes below them. To move to the newest allowed releases: delete the lock file and restart the container (`rm laravel-app/composer.lock && docker compose restart laravel-app queue scheduler reverb`), or rebuild the images with `--no-cache`. Two builds on different days can resolve different patch versions: run the test suite after a rebuild.
-- **Scheduled tasks** run in the `scheduler` service: `presence:close-stale` every 5 minutes and `passport:purge` daily.
-- **Queue:** the `queue` service works the Redis queue (mail). Chat events are broadcast immediately and don't use the queue. After changing job or mail code: `docker compose restart queue`.
+- **Scheduled tasks** run in the `scheduler` service: `presence:close-stale` every 5 minutes, `exchange-rates:fetch` hourly and `passport:purge` daily.
+- **Queue:** the `queue` service works the Redis queue (mail, exchange-rate fetches and their retries). Chat events are broadcast immediately and don't use the queue. After changing job or mail code: `docker compose restart queue`.
 - **When to restart Reverb:** only after changing `config/reverb.php` or the `REVERB_*` values (`docker compose restart reverb`).
 
 ---

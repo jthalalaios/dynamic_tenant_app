@@ -34,6 +34,7 @@ import { useAccessStore, useAuthStore } from '../../stores'
 import { homePathFor } from '../../config/navigation'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
+import type { TenantType } from '../../types/models'
 
 const email = ref('')
 const password = ref('')
@@ -46,9 +47,18 @@ const notify = useNotify()
 const form = useFormErrors()
 const { t } = useI18n()
 
-/** Only follow same-app relative redirects (no open redirect via ?redirect=https://evil) */
-function safeRedirect(value: unknown): string | null {
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : null
+/**
+ * Only follow same-app relative redirects (no open redirect via ?redirect=https://evil), and
+ * only to pages this account can open: a guest sent here from the clinic preview who signs in
+ * with a shop account (or without the permission) lands on their own home, not on "Forbidden".
+ */
+function safeRedirect(value: unknown, tenantType: TenantType): string | null {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null
+  const target = router.resolve(value)
+  if (target.name === 'not-found') return null
+  if (target.meta.tenant && target.meta.tenant !== tenantType) return null
+  if (target.meta.permission !== undefined && !access.can(target.meta.permission)) return null
+  return value
 }
 
 async function onSubmit() {
@@ -56,7 +66,7 @@ async function onSubmit() {
   form.clear()
   try {
     const session = await auth.login({ email: email.value, password: password.value })
-    await router.replace(safeRedirect(route.query.redirect) ?? homePathFor(session.tenant.type, access.can))
+    await router.replace(safeRedirect(route.query.redirect, session.tenant.type) ?? homePathFor(session.tenant.type, access.can))
   } catch (err) {
     if (!form.capture(err)) notify.error(err, t('auth.loginFailed'))
   } finally {

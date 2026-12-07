@@ -8,7 +8,7 @@ import { useI18n } from 'vue-i18n'
 import Tag from 'primevue/tag'
 import { snakeToCamel } from '../../helpers/text'
 
-const props = defineProps<{ kind: 'appointment' | 'order'; status: string }>()
+const props = defineProps<{ kind: 'appointment' | 'order' | 'payment'; status: string }>()
 const { t } = useI18n()
 
 const SEVERITY: Record<string, 'success' | 'info' | 'warn' | 'danger' | 'secondary' | 'contrast'> = {
@@ -21,7 +21,12 @@ const SEVERITY: Record<string, 'success' | 'info' | 'warn' | 'danger' | 'seconda
   pending: 'warn',
   paid: 'info',
   shipped: 'contrast',
-  delivered: 'success'
+  delivered: 'success',
+  succeeded: 'success',
+  failed: 'danger',
+  expired: 'secondary',
+  refunded: 'secondary',
+  needs_refund: 'danger'
 }
 
 const severity = computed(() => SEVERITY[props.status] ?? 'secondary')

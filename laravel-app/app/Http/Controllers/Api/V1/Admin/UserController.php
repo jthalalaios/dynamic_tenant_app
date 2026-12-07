@@ -20,7 +20,7 @@ class UserController extends Controller implements HasMiddleware
 
     /** Columns UserResource renders, so list pages never read password hashes or tokens */
     private const LIST_COLUMNS = [
-        'users.id', 'users.tenant_id', 'users.name', 'users.email', 'users.timezone', 'users.locale',
+        'users.id', 'users.tenant_id', 'users.name', 'users.email', 'users.timezone', 'users.locale', 'users.currency',
         'users.is_active', 'users.last_login_at', 'users.created_at',
     ];
 

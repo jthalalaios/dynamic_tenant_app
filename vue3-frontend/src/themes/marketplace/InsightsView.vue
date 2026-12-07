@@ -14,7 +14,7 @@
           <template #body="{ data }">{{ fmt.number(data.units) }}</template>
         </Column>
         <Column :header="t('marketplace.insights.revenue')">
-          <template #body="{ data }">{{ fmt.money(data.revenue_cents, 'EUR') }}</template>
+          <template #body="{ data }"><MoneyAmount :cents="data.revenue_cents" :currency="data.currency" /></template>
         </Column>
       </DataTable>
     </BaseCard>
@@ -28,6 +28,7 @@ import Column from 'primevue/column'
 import DataTable from 'primevue/datatable'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
 import { marketplaceApi } from '../../api'
 import { useNotify } from '../../composables/useNotify'
 import { useFormatters } from '../../composables/useFormatters'

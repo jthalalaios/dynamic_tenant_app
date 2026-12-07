@@ -54,7 +54,9 @@ export interface Product {
   /** i18n key under `marketplace.categories` */
   category: string
   icon: string
-  price: number
+  /** Minor units of `currency` */
+  price_cents: number
+  currency: string
   stock: number
   rating: number
 }

@@ -6,11 +6,15 @@ use App\Enums\AppointmentStatus;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Appointment;
 use App\Models\User;
+use App\Payments\PaymentService;
 use Illuminate\Support\Facades\DB;
 
 class AppointmentService
 {
-    public function __construct(private readonly PresenceService $presence) {}
+    public function __construct(
+        private readonly PresenceService $presence,
+        private readonly PaymentService $payments,
+    ) {}
 
     /**
      * Check a patient in. The acting user must be online; enforced here as well as
@@ -43,7 +47,7 @@ class AppointmentService
             return $this->checkIn($appointment, $actor);
         }
 
-        return DB::transaction(function () use ($appointment, $next) {
+        $appointment = DB::transaction(function () use ($appointment, $next) {
             $appointment = Appointment::query()->lockForUpdate()->findOrFail($appointment->getKey());
 
             $this->assertTransition($appointment, $next);
@@ -55,6 +59,15 @@ class AppointmentService
 
             return $appointment;
         });
+
+        // After the commit: a cancelled visit refunds its fee; a no-show keeps it but stops collecting
+        if ($next === AppointmentStatus::Cancelled) {
+            $this->payments->payableCancelled($appointment);
+        } elseif ($next === AppointmentStatus::NoShow) {
+            $this->payments->voidOpenCheckouts($appointment);
+        }
+
+        return $appointment;
     }
 
     private function assertTransition(Appointment $appointment, AppointmentStatus $next): void

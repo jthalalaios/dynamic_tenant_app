@@ -45,6 +45,7 @@ class Workspaces
             'type' => $type,
             'timezone' => config('tenancy.workspaces.timezone') ?: config('app.timezone'),
             'locale' => config('app.locale'),
+            'currency' => config('currency.base'),
             // Set explicitly: a freshly created model does not read back column defaults
             'is_active' => true,
         ]);

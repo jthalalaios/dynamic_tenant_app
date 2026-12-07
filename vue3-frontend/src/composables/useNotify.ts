@@ -17,6 +17,10 @@ export function useNotify() {
     toast.add({ severity: 'info', summary, detail, life: 3000 })
   }
 
+  function warn(detail: string, summary = t('common.info')): void {
+    toast.add({ severity: 'warn', summary, detail, life: 5000 })
+  }
+
   /** Shows the most useful message from any thrown value */
   function error(err: unknown, fallback = t('errors.generic')): void {
     const apiError = err instanceof ApiError ? err : ApiError.from(err)
@@ -30,5 +34,5 @@ export function useNotify() {
     toast.add({ severity: 'error', summary: t('common.error'), detail, life: 5000 })
   }
 
-  return { success, info, error }
+  return { success, info, warn, error }
 }

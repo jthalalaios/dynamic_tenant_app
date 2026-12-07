@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api\V1\Doctor;
 
 use App\Enums\AppointmentStatus;
+use App\Enums\PaymentStatus;
+use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Concerns\ResourcePermissions;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Doctor\AppointmentRequest;
@@ -42,7 +44,7 @@ class AppointmentController extends Controller implements HasMiddleware
         ]);
 
         $appointments = Appointment::query()
-            ->with(['patient', 'doctor:id,name', 'checkedInBy:id,name'])
+            ->with(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment'])
             ->when($request->date('date', 'Y-m-d', user_timezone()), function ($q, Carbon $day) {
                 // A calendar day in the viewer's timezone, translated to a UTC range
                 $q->whereBetween('scheduled_at', [$day->copy()->startOfDay()->utc(), $day->copy()->endOfDay()->utc()]);
@@ -59,21 +61,31 @@ class AppointmentController extends Controller implements HasMiddleware
     {
         $appointment = Appointment::query()->create($request->payload());
 
-        return (new AppointmentResource($appointment->load(['patient', 'doctor:id,name'])))
+        return (new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'latestPayment'])))
             ->response()
             ->setStatusCode(Response::HTTP_CREATED);
     }
 
     public function show(Appointment $appointment): AppointmentResource
     {
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name']));
+        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
     }
 
     public function update(AppointmentRequest $request, Appointment $appointment): AppointmentResource
     {
-        $appointment->update($request->payload());
+        $payload = $request->payload();
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name']));
+        // The fee is frozen once paid or while a checkout for it is open
+        $feeChanges = array_intersect_key($payload, array_flip(['fee_cents', 'currency']));
+        $feeChanged = collect($feeChanges)->contains(fn ($value, $key) => $value != $appointment->getAttribute($key));
+
+        if ($feeChanged && ($appointment->paid_at !== null || $appointment->payments()->where('status', PaymentStatus::Pending)->exists())) {
+            throw new BusinessRuleException(__('messages.fee_locked'), 'fee_locked', 409);
+        }
+
+        $appointment->update($payload);
+
+        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
     }
 
     public function destroy(Appointment $appointment): Response
@@ -90,13 +102,13 @@ class AppointmentController extends Controller implements HasMiddleware
     {
         $appointment = $this->appointments->checkIn($appointment, $request->user());
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name']));
+        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
     }
 
     public function status(AppointmentStatusRequest $request, Appointment $appointment): AppointmentResource
     {
         $appointment = $this->appointments->transition($appointment, $request->status(), $request->user());
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name']));
+        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
     }
 }

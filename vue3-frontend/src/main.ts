@@ -16,7 +16,7 @@ import { appApi, configureHttp } from './api'
 import { fixedTheme } from './config/edition'
 import { accessPlugin } from './plugins/access'
 import { realtimeSocketId } from './services/realtime'
-import { useAuthStore, usePreferencesStore, useThemeStore } from './stores'
+import { useAuthStore, useCurrencyStore, usePreferencesStore, useThemeStore } from './stores'
 
 async function bootstrap(): Promise<void> {
   const app = createApp(App)
@@ -67,8 +67,15 @@ async function bootstrap(): Promise<void> {
 
   const themes = useThemeStore(pinia)
   themes.init()
-  // Multi mode: only offer the themes the API serves (TENANCY_THEMES); never blocks boot
-  appApi.config().then((config) => themes.setEnabled(config.themes)).catch(() => {})
+  const currencies = useCurrencyStore(pinia)
+  // Multi mode: only offer the themes the API serves (TENANCY_THEMES); the currency catalogue
+  // (decimals per currency) comes along. Never blocks boot
+  appApi.config().then((config) => {
+    themes.setEnabled(config.themes)
+    if (config.currency) currencies.setCatalogue(config.currency)
+  }).catch(() => {})
+  // Rates for approximate amounts in the viewer's currency, refreshed hourly like the API's
+  currencies.startAutoRefresh()
   await preferences.setLocale(preferences.locale)
 
   // Installing the router runs the first navigation, whose guard restores the session

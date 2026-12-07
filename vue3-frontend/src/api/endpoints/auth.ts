@@ -1,6 +1,7 @@
 import { http } from '../http'
 import type { Resource } from '../../types/api'
 import type { Session, TenantType, TokenResponse } from '../../types/models'
+import type { CurrencyInfo } from './payments'
 
 export interface LoginPayload {
   email: string
@@ -15,6 +16,8 @@ export interface RegisterPayload {
   password: string
   timezone?: string
   locale?: string
+  /** Display currency chosen while browsing as a guest */
+  currency?: string
 }
 
 export interface ResetPasswordPayload {
@@ -39,6 +42,8 @@ export interface AppConfig {
   /** Display name of the workspace each theme's sign-ups join */
   workspaces: Partial<Record<TenantType, string>>
   locales: string[]
+  /** Base currency of reports and rates, and every currency the API accepts (with decimals) */
+  currency: { base: string; supported: CurrencyInfo[] }
   features: { registration: boolean; email_verification: boolean }
 }
 
@@ -46,6 +51,8 @@ export interface ProfilePayload {
   name?: string
   timezone?: string | null
   locale?: string | null
+  /** null = follow the workspace's currency */
+  currency?: string | null
   current_password?: string
   password?: string
   password_confirmation?: string

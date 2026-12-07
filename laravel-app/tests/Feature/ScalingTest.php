@@ -110,7 +110,7 @@ describe('admin user list', function () {
     it('renders only the listed fields and the roles', function () {
         $user = $this->actingAsUser($this->admin)->getJson('/api/v1/admin/users')->assertOk()->json('data.0');
 
-        expect(array_keys($user))->toBe(['id', 'name', 'email', 'timezone', 'locale', 'is_active', 'last_login_at', 'created_at', 'roles'])
+        expect(array_keys($user))->toBe(['id', 'name', 'email', 'timezone', 'locale', 'currency', 'is_active', 'last_login_at', 'created_at', 'roles'])
             ->and($user['roles'][0])->toHaveKeys(['id', 'name', 'slug', 'is_admin', 'is_system']);
     });
 });

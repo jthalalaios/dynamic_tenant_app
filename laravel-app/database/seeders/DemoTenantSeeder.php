@@ -86,6 +86,8 @@ class DemoTenantSeeder extends Seeder
         $patients = Patient::factory()->count(12)->create(['tenant_id' => $this->context->id()]);
         $startOfDay = now('Europe/Athens')->setTime(9, 0);
         $reasons = AppointmentReason::cases();
+        // Visit fees per reason, in EUR minor units
+        $fees = ['consultation' => 6000, 'follow_up' => 3500, 'new_patient' => 8000, 'exam' => 4500];
 
         foreach ($patients->take(8)->values() as $i => $patient) {
             Appointment::factory()->create([
@@ -95,6 +97,8 @@ class DemoTenantSeeder extends Seeder
                 'scheduled_at' => $startOfDay->copy()->addMinutes(30 * $i)->utc(),
                 'reason' => $reasons[$i % count($reasons)],
                 'status' => $i < 2 ? AppointmentStatus::Completed : AppointmentStatus::Scheduled,
+                'fee_cents' => $fees[$reasons[$i % count($reasons)]->value] ?? 5000,
+                'currency' => 'EUR',
             ]);
         }
     }
@@ -112,10 +116,13 @@ class DemoTenantSeeder extends Seeder
             ['VOY-004', 'Voyager Backpack', 'accessories', 8900, 0],
             ['ECH-005', 'Echo Bluetooth Speaker', 'audio', 7900, 15],
             ['ORB-006', 'Orbit Fitness Band', 'wearables', 5900, 32],
+            // Imported items priced in their supplier's currency: orders convert them
+            ['ZEN-007', 'Zen Travel Mug', 'home', 2499, 50, 'USD'],
+            ['LUM-008', 'Lumen E-Reader', 'accessories', 11900, 12, 'GBP'],
         ];
 
         $products = collect($catalogue)->map(fn (array $p) => Product::query()->create([
-            'sku' => $p[0], 'name' => $p[1], 'category' => $p[2], 'price_cents' => $p[3], 'stock' => $p[4], 'currency' => 'EUR',
+            'sku' => $p[0], 'name' => $p[1], 'category' => $p[2], 'price_cents' => $p[3], 'stock' => $p[4], 'currency' => $p[5] ?? 'EUR',
         ]));
 
         app(OrderService::class)->place([

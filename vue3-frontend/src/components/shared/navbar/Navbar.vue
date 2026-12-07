@@ -4,6 +4,7 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Tag from 'primevue/tag'
 import LanguageSelect from '../LanguageSelect.vue'
+import CurrencySelector from '../CurrencySelector.vue'
 import ThemeSwitcher from '../ThemeSwitcher.vue'
 import PresenceToggle from '../../../themes/doctor/PresenceToggle.vue'
 import { buildNavigation } from '../../../config/navigation'
@@ -114,6 +115,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
       <div class="actions">
         <PresenceToggle v-if="showPresence" compact />
         <ThemeSwitcher />
+        <CurrencySelector compact class="nav-currency" />
         <LanguageSelect />
 
         <div v-if="auth.isAuthenticated" class="account-menu" ref="accountRef">
@@ -314,6 +316,10 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   background: linear-gradient(135deg, var(--primary), var(--accent));
 }
 @media (max-width: 768px) {
+  /* Still reachable on phones from Settings */
+  .nav-currency {
+    display: none;
+  }
   .container-inner {
     align-items: flex-start;
     flex-wrap: wrap;

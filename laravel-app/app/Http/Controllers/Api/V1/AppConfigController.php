@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Currency\Currency;
 use App\Enums\TenantType;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant;
@@ -29,6 +30,11 @@ class AppConfigController extends Controller
             'workspaces' => $names,
             'theme' => $themes->requested()?->value,
             'locales' => config('tenancy.locales'),
+            // Amounts are integers in minor units: format them with exactly `decimals` digits
+            'currency' => [
+                'base' => Currency::base()->code,
+                'supported' => Currency::all(),
+            ],
             'features' => [
                 'registration' => true,
                 'email_verification' => (bool) config('tenancy.auth.verify_email'),

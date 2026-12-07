@@ -36,6 +36,11 @@
             <TimezoneSelector />
             <small class="muted">{{ t('settings.timezoneHint', { now: fmt.dateTime(new Date().toISOString()) }) }}</small>
           </div>
+          <div class="field field--full">
+            <label>{{ t('currency.label') }}</label>
+            <CurrencySelector />
+            <small class="muted">{{ t('settings.currencyHint', { example: fmt.money(currencyExample, prefs.currency), workspace: user.tenant?.currency ?? 'EUR' }) }}</small>
+          </div>
         </div>
       </BaseCard>
 
@@ -75,9 +80,11 @@ import SelectButton from 'primevue/selectbutton'
 import BaseCard from '../components/shared/cards/BaseCard.vue'
 import PageHeader from '../components/shared/PageHeader.vue'
 import TimezoneSelector from '../components/shared/TimezoneSelector.vue'
+import CurrencySelector from '../components/shared/CurrencySelector.vue'
 import { authApi } from '../api'
 import { useAuthStore, usePreferencesStore, useUserStore } from '../stores'
 import { SUPPORTED_LOCALES } from '../helpers/language'
+import { toMinor } from '../helpers/money'
 import { useNotify } from '../composables/useNotify'
 import { useFormErrors } from '../composables/useFormErrors'
 import { useFormatters } from '../composables/useFormatters'
@@ -92,6 +99,9 @@ const fmt = useFormatters()
 const { changeLocale } = usePreferenceActions()
 const profileErrors = useFormErrors()
 const passwordErrors = useFormErrors()
+
+// 1234.56 in the chosen currency, with its own number of decimals (¥1,235, KWD 1,234.560)
+const currencyExample = computed(() => toMinor(1234.56, prefs.currency))
 
 const localeOptions = computed(() => SUPPORTED_LOCALES.map((l) => ({ value: l.code, label: `${l.flag} ${l.label}` })))
 

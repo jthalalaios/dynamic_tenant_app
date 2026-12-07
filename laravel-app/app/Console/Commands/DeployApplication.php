@@ -13,7 +13,8 @@ use Throwable;
 
 /**
  * Release step for multi-replica deployments (Kubernetes init container):
- * migrate → sync permissions → seed on the first boot (opt-in) → ensure the Passport client.
+ * migrate → sync permissions → seed on the first boot (opt-in) → ensure the Passport client
+ * → queue an exchange rate fetch when none are stored.
  *
  * Every API pod runs it before starting, so it is serialized by a lock in the shared
  * cache (Redis): the first pod migrates, the others wait, then find nothing left to do.
@@ -60,6 +61,9 @@ class DeployApplication extends Command
         }
 
         $this->ensurePersonalAccessClient();
+
+        // First boot (or rates lost): queue the retrying fetch; never fails the release
+        rescue(fn () => $this->call('exchange-rates:fetch', ['--queue' => true, '--if-missing' => true]), report: false);
 
         return self::SUCCESS;
     }

@@ -6,6 +6,7 @@ import type {
   AppointmentStatus,
   DoctorDashboard,
   Patient,
+  Payment,
   Presence,
   ReportSummary
 } from '../../types/models'
@@ -20,6 +21,9 @@ export interface AppointmentPayload {
   duration_minutes?: number
   reason: AppointmentReason
   notes?: string | null
+  /** Visit fee in minor units of `currency` (0 = not billed) */
+  fee_cents?: number
+  currency?: string
 }
 
 export const patientsApi = resource<Patient, PatientPayload>('/doctor/patients')
@@ -28,7 +32,10 @@ export const appointmentsApi = {
   ...resource<Appointment, AppointmentPayload>('/doctor/appointments'),
   checkIn: (id: number) => http.post<Resource<Appointment>>(`/doctor/appointments/${id}/check-in`).then((r) => r.data),
   setStatus: (id: number, status: AppointmentStatus) =>
-    http.patch<Resource<Appointment>>(`/doctor/appointments/${id}/status`, { status }).then((r) => r.data)
+    http.patch<Resource<Appointment>>(`/doctor/appointments/${id}/status`, { status }).then((r) => r.data),
+  /** Start (or resume) the hosted card checkout for the visit fee */
+  pay: (id: number, currency?: string | null) =>
+    http.post<Resource<Payment>>(`/doctor/appointments/${id}/payments`, currency ? { currency } : {}).then((r) => r.data)
 }
 
 export const presenceApi = {

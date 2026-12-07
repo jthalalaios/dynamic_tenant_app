@@ -41,6 +41,16 @@
         <Column :header="t('common.status')">
           <template #body="{ data }"><StatusTag kind="appointment" :status="data.status" /></template>
         </Column>
+        <Column :header="t('doctor.appointments.fee')">
+          <template #body="{ data }">
+            <div v-if="data.fee_cents > 0" class="fee-cell">
+              <MoneyAmount :cents="data.fee_cents" :currency="data.currency" />
+              <StatusTag v-if="data.payment" kind="payment" :status="data.payment.status" />
+              <Tag v-else-if="data.paid_at" :value="t('payments.status.succeeded')" severity="success" rounded />
+            </div>
+            <span v-else class="muted">{{ t('doctor.appointments.noFee') }}</span>
+          </template>
+        </Column>
         <Column :header="t('doctor.appointments.checkedInBy')">
           <template #body="{ data }">
             <span v-if="data.checked_in_by">{{ data.checked_in_by.name }} · {{ fmt.time(data.checked_in_at) }}</span>
@@ -69,6 +79,15 @@
                 :label="t(`doctor.appointments.to.${snakeToCamel(next)}`)"
                 :loading="busyId === data.id"
                 @click="setStatus(data, next)"
+              />
+              <Button
+                v-if="$can('appointments.pay') && data.can_pay"
+                icon="pi pi-credit-card"
+                size="small"
+                severity="contrast"
+                outlined
+                :label="t('payments.collectFee')"
+                @click="openPay(data)"
               />
               <Button v-if="$can('appointments.update') && data.status === 'scheduled'" icon="pi pi-pencil" text rounded size="small" :aria-label="t('common.edit')" @click="openEdit(data)" />
               <Button v-if="$can('appointments.delete')" icon="pi pi-trash" text rounded size="small" severity="danger" :aria-label="t('common.delete')" @click="confirmDelete(data)" />
@@ -109,6 +128,29 @@
           <Select inputId="reason" v-model="form.reason" :options="reasonOptions" optionLabel="label" optionValue="value" :invalid="!!errors.first('reason')" fluid />
           <small v-if="errors.first('reason')" class="field-error">{{ errors.first('reason') }}</small>
         </div>
+        <div class="field">
+          <label for="fee">{{ t('doctor.appointments.fee') }}</label>
+          <InputNumber
+            :key="form.currency"
+            inputId="fee"
+            v-model="form.fee"
+            mode="currency"
+            :currency="form.currency"
+            :locale="prefs.intl"
+            :minFractionDigits="feeDecimals"
+            :maxFractionDigits="feeDecimals"
+            :min="0"
+            :disabled="feeLocked"
+            :invalid="!!errors.first('fee_cents')"
+            fluid
+          />
+          <small v-if="errors.first('fee_cents')" class="field-error">{{ errors.first('fee_cents') }}</small>
+          <small v-else-if="feeLocked" class="muted">{{ t('doctor.appointments.feeLocked') }}</small>
+        </div>
+        <div class="field">
+          <label>{{ t('marketplace.products.currency') }}</label>
+          <CurrencySelector v-model="form.currency" :disabled="feeLocked" />
+        </div>
         <div class="field field--full">
           <label for="notes">{{ t('common.notes') }}</label>
           <Textarea id="notes" v-model="form.notes" rows="3" autoResize fluid />
@@ -119,6 +161,16 @@
         <Button :label="t('common.save')" type="submit" form="appointment-form" :loading="saving" />
       </template>
     </Dialog>
+
+    <PaymentDialog
+      v-if="paying"
+      v-model:visible="payOpen"
+      :description="t('doctor.appointments.payTitle', { name: paying.patient?.full_name ?? '', when: fmt.dateTime(paying.scheduled_at) })"
+      :cents="paying.fee_cents"
+      :currency="paying.currency"
+      :loading="payLoading"
+      @confirm="pay"
+    />
   </main>
 </template>
 
@@ -135,13 +187,19 @@ import DatePicker from 'primevue/datepicker'
 import Dialog from 'primevue/dialog'
 import InputNumber from 'primevue/inputnumber'
 import Select from 'primevue/select'
+import Tag from 'primevue/tag'
 import Textarea from 'primevue/textarea'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
 import StatusTag from '../../components/shared/StatusTag.vue'
 import PresenceToggle from './PresenceToggle.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
+import CurrencySelector from '../../components/shared/CurrencySelector.vue'
+import PaymentDialog from '../../components/shared/PaymentDialog.vue'
+import { usePayments } from '../../composables/usePayments'
+import { currencyDecimals, fromMinor, toMinor } from '../../helpers/money'
 import { ApiError, appointmentsApi, patientsApi } from '../../api'
-import { usePreferencesStore, usePresenceStore } from '../../stores'
+import { usePreferencesStore, usePresenceStore, useUserStore } from '../../stores'
 import { usePaginatedList } from '../../composables/usePaginatedList'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
@@ -159,6 +217,7 @@ const errors = useFormErrors()
 const fmt = useFormatters()
 const prefs = usePreferencesStore()
 const presence = usePresenceStore()
+const user = useUserStore()
 
 const STATUSES: AppointmentStatus[] = ['scheduled', 'checked_in', 'in_progress', 'completed', 'cancelled', 'no_show']
 const REASONS: AppointmentReason[] = ['consultation', 'follow_up', 'new_patient', 'exam']
@@ -232,8 +291,13 @@ const form = reactive({
   scheduledAt: null as Date | null,
   duration: 30,
   reason: 'consultation' as AppointmentReason,
-  notes: ''
+  notes: '',
+  fee: 0 as number | null,
+  currency: 'EUR'
 })
+const feeDecimals = computed(() => currencyDecimals(form.currency))
+// Same rule as the API: the fee is frozen once paid or while a checkout is open
+const feeLocked = computed(() => !!editing.value && (!!editing.value.paid_at || editing.value.payment?.status === 'pending'))
 
 async function searchPatients(event: AutoCompleteCompleteEvent) {
   try {
@@ -246,7 +310,7 @@ async function searchPatients(event: AutoCompleteCompleteEvent) {
 function openCreate() {
   editing.value = null
   errors.clear()
-  Object.assign(form, { patient: null, scheduledAt: null, duration: 30, reason: 'consultation', notes: '' })
+  Object.assign(form, { patient: null, scheduledAt: null, duration: 30, reason: 'consultation', notes: '', fee: 0, currency: user.tenant?.currency ?? 'EUR' })
   dialogOpen.value = true
 }
 
@@ -258,7 +322,9 @@ function openEdit(appointment: Appointment) {
     scheduledAt: wallTimeToDate(appointment.scheduled_at),
     duration: appointment.duration_minutes,
     reason: appointment.reason,
-    notes: appointment.notes ?? ''
+    notes: appointment.notes ?? '',
+    fee: fromMinor(appointment.fee_cents, appointment.currency),
+    currency: appointment.currency
   })
   dialogOpen.value = true
 }
@@ -272,7 +338,9 @@ async function save() {
     scheduled_at: form.scheduledAt ? dateToWallTime(form.scheduledAt) : '',
     duration_minutes: form.duration,
     reason: form.reason,
-    notes: form.notes || null
+    notes: form.notes || null,
+    // Not sent while frozen, so editing other fields of a paid visit still works
+    ...(feeLocked.value ? {} : { fee_cents: toMinor(form.fee, form.currency), currency: form.currency })
   }
   try {
     if (editing.value) await appointmentsApi.update(editing.value.id, payload)
@@ -287,6 +355,26 @@ async function save() {
   }
 }
 
+// --- visit fee payment -------------------------------------------------------
+const payments = usePayments(() => list.load())
+const paying = ref<Appointment | null>(null)
+const payOpen = ref(false)
+const payLoading = ref(false)
+
+function openPay(appointment: Appointment) {
+  paying.value = appointment
+  payOpen.value = true
+}
+
+async function pay(currency: string) {
+  if (!paying.value) return
+  payLoading.value = true
+  const appointment = paying.value
+  // Leaves the page for the provider's checkout on success
+  await payments.start(() => appointmentsApi.pay(appointment.id, currency === appointment.currency ? null : currency))
+  payLoading.value = false
+}
+
 onMounted(async () => {
   await list.load()
   // Deep link from the dashboard's "New visit" button
@@ -296,3 +384,12 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.fee-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+</style>

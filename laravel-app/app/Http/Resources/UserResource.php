@@ -17,6 +17,7 @@ class UserResource extends JsonResource
             'email' => $this->email,
             'timezone' => $this->timezone,
             'locale' => $this->locale,
+            'currency' => $this->currency,
             'is_active' => $this->is_active,
             'last_login_at' => to_user_timezone($this->last_login_at),
             'created_at' => to_user_timezone($this->created_at),

@@ -35,7 +35,7 @@
           <Column field="number" :header="t('marketplace.orders.number')" />
           <Column field="customer_name" :header="t('marketplace.orders.customer')" />
           <Column :header="t('marketplace.orders.total')">
-            <template #body="{ data }">{{ fmt.money(data.total_cents, data.currency) }}</template>
+            <template #body="{ data }"><MoneyAmount :cents="data.total_cents" :currency="data.currency" /></template>
           </Column>
           <Column :header="t('common.status')">
             <template #body="{ data }"><StatusTag kind="order" :status="data.status" /></template>
@@ -59,6 +59,7 @@ import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import StatCard from '../../components/shared/cards/StatCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
 import StatusTag from '../../components/shared/StatusTag.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
 import { marketplaceApi } from '../../api'
 import { useNotify } from '../../composables/useNotify'
 import { useFormatters } from '../../composables/useFormatters'
@@ -77,8 +78,13 @@ const stats = computed(() => {
     { label: t('marketplace.dashboard.stats.products'), value: s.products, caption: t('marketplace.dashboard.stats.productsCaption', { count: s.active_products }), icon: 'pi pi-box' },
     { label: t('marketplace.dashboard.stats.units'), value: fmt.number(s.units_in_stock), caption: t('marketplace.dashboard.stats.lowStockCaption', { count: s.low_stock }), icon: 'pi pi-warehouse' },
     { label: t('marketplace.dashboard.stats.ordersToday'), value: s.orders_today, caption: t('marketplace.dashboard.stats.pendingCaption', { count: s.pending_orders }), icon: 'pi pi-shopping-cart' },
-    // Revenue is reported in the shop's default currency
-    { label: t('marketplace.dashboard.stats.revenue'), value: fmt.money(s.revenue_cents, 'EUR'), caption: t('marketplace.dashboard.stats.revenueCaption'), icon: 'pi pi-wallet' }
+    // Orders of every currency, added up in the base currency; the viewer's currency underneath
+    {
+      label: t('marketplace.dashboard.stats.revenue'),
+      value: fmt.money(s.revenue_cents, s.revenue_currency),
+      caption: fmt.approx(s.revenue_cents, s.revenue_currency) ?? t('marketplace.dashboard.stats.revenueCaption'),
+      icon: 'pi pi-wallet'
+    }
   ]
 })
 
