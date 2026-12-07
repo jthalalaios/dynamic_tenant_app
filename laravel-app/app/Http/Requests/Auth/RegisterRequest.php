@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Currency\Currency;
 use App\Http\Requests\ApiRequest;
 use App\Tenancy\Themes;
 use Illuminate\Validation\Rule;
@@ -32,6 +33,8 @@ class RegisterRequest extends ApiRequest
             'password' => ['required', 'string', Password::defaults()],
             'timezone' => ['nullable', 'timezone:all'],
             'locale' => ['nullable', Rule::in(config('tenancy.locales'))],
+            // The currency the guest was browsing in becomes their display preference
+            'currency' => ['nullable', 'string', Rule::in(Currency::codes())],
         ];
     }
 }

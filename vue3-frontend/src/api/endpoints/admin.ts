@@ -7,6 +7,7 @@ export interface TeamMemberPayload {
   password?: string | null
   timezone?: string | null
   locale?: string | null
+  currency?: string | null
   is_active?: boolean
   role_ids: number[]
 }

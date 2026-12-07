@@ -18,6 +18,7 @@ class TenantResource extends JsonResource
             'type' => $this->type->value,
             'timezone' => $this->timezone,
             'locale' => $this->locale,
+            'currency' => $this->currency,
         ];
     }
 }

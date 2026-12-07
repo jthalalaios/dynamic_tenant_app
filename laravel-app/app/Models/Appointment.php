@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Enums\AppointmentReason;
 use App\Enums\AppointmentStatus;
+use App\Payments\Contracts\Payable;
+use App\Payments\HasPayments;
 use App\Tenancy\BelongsToTenant;
 use Database\Factories\AppointmentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -12,14 +14,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['patient_id', 'doctor_id', 'scheduled_at', 'duration_minutes', 'reason', 'notes'])]
-class Appointment extends Model
+#[Fillable(['patient_id', 'doctor_id', 'scheduled_at', 'duration_minutes', 'reason', 'notes', 'fee_cents', 'currency'])]
+class Appointment extends Model implements Payable
 {
     /** @use HasFactory<AppointmentFactory> */
-    use BelongsToTenant, HasFactory, SoftDeletes;
+    use BelongsToTenant, HasFactory, HasPayments, SoftDeletes;
 
     protected $attributes = [
         'status' => 'scheduled',
+        'fee_cents' => 0,
     ];
 
     protected function casts(): array
@@ -29,9 +32,57 @@ class Appointment extends Model
             'checked_in_at' => 'datetime',
             'completed_at' => 'datetime',
             'duration_minutes' => 'integer',
+            'fee_cents' => 'integer',
+            'paid_at' => 'datetime',
             'reason' => AppointmentReason::class,
             'status' => AppointmentStatus::class,
         ];
+    }
+
+    public function paymentAmount(): int
+    {
+        return $this->fee_cents;
+    }
+
+    public function paymentCurrency(): string
+    {
+        return $this->currency;
+    }
+
+    public function paymentDescription(): string
+    {
+        // The clinic's wall time: that is what the patient booked
+        $when = $this->scheduled_at->copy()->setTimezone($this->tenant?->timezone ?: 'UTC')->format('Y-m-d H:i');
+
+        return __('messages.payment_description_visit', ['date' => $when]);
+    }
+
+    public function paymentCustomerEmail(): ?string
+    {
+        return $this->patient?->email;
+    }
+
+    public function paymentReturnPath(): string
+    {
+        return '/clinic/appointments';
+    }
+
+    public function canAcceptPayment(): bool
+    {
+        return $this->fee_cents > 0
+            && $this->paid_at === null
+            && ! in_array($this->status, [AppointmentStatus::Cancelled, AppointmentStatus::NoShow], true);
+    }
+
+    public function markPaid(Payment $payment): bool
+    {
+        if (! $this->canAcceptPayment()) {
+            return false;
+        }
+
+        $this->forceFill(['paid_at' => $payment->paid_at ?? now()])->save();
+
+        return true;
     }
 
     /**

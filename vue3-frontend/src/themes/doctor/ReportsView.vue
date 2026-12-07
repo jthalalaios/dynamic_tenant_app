@@ -8,6 +8,12 @@
 
     <section class="card-grid card-grid--stats">
       <StatCard :label="t('doctor.reports.total')" :value="summary?.total ?? '—'" :caption="t('doctor.reports.totalCaption', { days })" icon="pi pi-calendar" />
+      <StatCard
+        :label="t('doctor.reports.feesCollected')"
+        :value="summary ? fmt.money(summary.revenue_cents, summary.revenue_currency) : '—'"
+        :caption="(summary && fmt.approx(summary.revenue_cents, summary.revenue_currency)) || t('doctor.reports.feesCaption', { days })"
+        icon="pi pi-credit-card"
+      />
     </section>
 
     <section class="card-grid">
@@ -53,6 +59,7 @@ import PageHeader from '../../components/shared/PageHeader.vue'
 import StatusTag from '../../components/shared/StatusTag.vue'
 import { doctorApi } from '../../api'
 import { useNotify } from '../../composables/useNotify'
+import { useFormatters } from '../../composables/useFormatters'
 import { usePreferencesStore } from '../../stores'
 import { snakeToCamel } from '../../helpers/text'
 import type { ReportSummary } from '../../types/models'
@@ -60,6 +67,7 @@ import type { ReportSummary } from '../../types/models'
 const { t } = useI18n()
 const notify = useNotify()
 const prefs = usePreferencesStore()
+const fmt = useFormatters()
 const days = ref(30)
 const summary = ref<ReportSummary | null>(null)
 const loading = ref(false)

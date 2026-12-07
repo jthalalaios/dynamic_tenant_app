@@ -10,6 +10,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.3",
+        "brick/math": "^1.0",
         "laravel/framework": "^13.45",
         "laravel/passport": "^13.12",
         "laravel/reverb": "^1.14",

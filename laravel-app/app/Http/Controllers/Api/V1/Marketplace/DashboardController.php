@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Marketplace;
 
+use App\Currency\Currency;
 use App\Enums\OrderStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
@@ -28,13 +29,15 @@ class DashboardController extends Controller
                     'low_stock' => Product::query()->where('stock', '<', self::LOW_STOCK_THRESHOLD)->count(),
                     'orders_today' => Order::query()->where('created_at', '>=', $startOfDay)->count(),
                     'pending_orders' => Order::query()->where('status', OrderStatus::Pending)->count(),
-                    'revenue_cents' => (int) Order::query()->whereIn('status', $revenueStatuses)->sum('total_cents'),
+                    // Orders in every currency, added up in the base currency
+                    'revenue_cents' => (int) Order::query()->whereIn('status', $revenueStatuses)->sum('base_total_cents'),
+                    'revenue_currency' => Currency::base()->code,
                 ],
                 'low_stock' => ProductResource::collection(
                     Product::query()->where('stock', '<', self::LOW_STOCK_THRESHOLD)->orderBy('stock')->limit(5)->get()
                 ),
                 'recent_orders' => OrderResource::collection(
-                    Order::query()->withCount('items')->latest()->limit(5)->get()
+                    Order::query()->withCount('items')->with('latestPayment')->latest()->limit(5)->get()
                 ),
             ],
         ]);

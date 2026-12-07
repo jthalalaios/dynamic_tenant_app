@@ -7,6 +7,8 @@ export interface Tenant {
   type: TenantType
   timezone: string
   locale: string
+  /** Default currency of new products, orders and fees */
+  currency: string
 }
 
 export interface SessionUser {
@@ -15,6 +17,8 @@ export interface SessionUser {
   email: string
   timezone: string | null
   locale: string | null
+  /** Own display currency; null = the workspace's */
+  currency: string | null
   last_login_at: string | null
   email_verified_at: string | null
   /** True while app features are locked until the email is verified */
@@ -33,7 +37,7 @@ export interface Session {
   tenant: Tenant
   access: AccessSnapshot
   /** Effective preferences as resolved by the API */
-  preferences: { timezone: string; locale: string }
+  preferences: { timezone: string; locale: string; currency: string }
 }
 
 export interface TokenResponse {
@@ -61,6 +65,7 @@ export interface TeamMember {
   email: string
   timezone: string | null
   locale: string | null
+  currency: string | null
   is_active: boolean
   last_login_at: string | null
   created_at: string
@@ -112,6 +117,14 @@ export interface Appointment {
   checked_in_at: string | null
   completed_at: string | null
   notes: string | null
+  /** Visit fee in minor units of `currency` (0 = not billed) */
+  fee_cents: number
+  currency: string
+  paid_at: string | null
+  /** A card checkout can be started now */
+  can_pay: boolean
+  /** Latest checkout attempt */
+  payment?: Payment | null
   patient?: Patient
   doctor?: UserRef | null
   checked_in_by?: UserRef | null
@@ -141,6 +154,9 @@ export interface ReportSummary {
   total: number
   by_status: { label: AppointmentStatus; total: number }[]
   by_reason: { label: AppointmentReason; total: number }[]
+  /** Visit fees collected online over the period, in the base currency */
+  revenue_cents: number
+  revenue_currency: string
 }
 
 export interface StoreProduct {
@@ -162,6 +178,9 @@ export interface OrderItem {
   id: number
   product_id: number | null
   product_name: string
+  /** Product currency and price before conversion into the order's currency */
+  source_currency: string | null
+  source_unit_price_cents: number | null
   unit_price_cents: number
   quantity: number
   line_total_cents: number
@@ -176,6 +195,12 @@ export interface Order {
   allowed_transitions: OrderStatus[]
   total_cents: number
   currency: string
+  /** Total in the base currency (null for legacy orders in another currency) */
+  base_total_cents: number | null
+  base_currency: string
+  paid_at: string | null
+  can_pay: boolean
+  payment?: Payment | null
   items_count?: number
   items?: OrderItem[]
   placed_by?: UserRef | null
@@ -191,6 +216,7 @@ export interface MarketplaceDashboard {
     orders_today: number
     pending_orders: number
     revenue_cents: number
+    revenue_currency: string
   }
   low_stock: StoreProduct[]
   recent_orders: Order[]
@@ -199,7 +225,32 @@ export interface MarketplaceDashboard {
 export interface TopProduct {
   name: string
   units: number
+  /** In `currency`, the base currency */
   revenue_cents: number
+  currency: string
+}
+
+export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'refunded' | 'needs_refund'
+
+/** A card checkout attempt for an order or a visit fee */
+export interface Payment {
+  /** UUID */
+  id: string
+  status: PaymentStatus
+  provider: string
+  amount_cents: number
+  currency: string
+  base_amount_cents: number
+  base_currency: string
+  /** Units of `currency` per 1 unit of the item's own currency */
+  exchange_rate: string
+  /** Only while the checkout can still be completed */
+  checkout_url: string | null
+  expires_at: string | null
+  paid_at: string | null
+  failure_code: string | null
+  payable: { type: 'order' | 'appointment'; id: number }
+  created_at: string
 }
 
 /** Public card of a chat participant (messages, mutes, members, presence) */

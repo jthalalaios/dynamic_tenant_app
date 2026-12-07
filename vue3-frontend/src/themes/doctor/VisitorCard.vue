@@ -25,8 +25,8 @@
       <Button :label="t('cards.details')" icon="pi pi-search" size="small" text @click="emit('details', visitor)" />
       <Button
         class="visitor-card__checkin"
-        :label="isCheckedIn ? t('cards.checkedIn') : t('cards.checkIn')"
-        :icon="isCheckedIn ? 'pi pi-check-circle' : 'pi pi-check'"
+        :label="isCheckedIn ? t('cards.checkedIn') : requiresSignIn ? t('cards.signInToCheckIn') : t('cards.checkIn')"
+        :icon="isCheckedIn ? 'pi pi-check-circle' : requiresSignIn ? 'pi pi-lock' : 'pi pi-check'"
         size="small"
         :outlined="!isCheckedIn"
         :disabled="isCheckedIn || checkInDisabled"
@@ -55,7 +55,10 @@ const props = withDefaults(defineProps<{
   /** Explains why check-in is disabled (shown as a tooltip) */
   checkInHint?: string
   loading?: boolean
+  /** Guests must sign in before checking anyone in: the button says so, the parent redirects */
+  requiresSignIn?: boolean
 }>(), {
+  requiresSignIn: false,
   checkInDisabled: false,
   checkInHint: '',
   loading: false

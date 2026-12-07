@@ -31,7 +31,7 @@ class OrderController extends Controller implements HasMiddleware
     {
         $orders = Order::query()
             ->withCount('items')
-            ->with('placedBy:id,name')
+            ->with(['placedBy:id,name', 'latestPayment'])
             ->when($request->enum('status', OrderStatus::class), fn ($q, OrderStatus $s) => $q->where('status', $s))
             ->when($request->string('search')->trim()->value(), fn ($q, string $term) => $q->where(
                 fn ($q) => $q->whereLike('number', "%{$term}%")->orWhereLike('customer_name', "%{$term}%")
@@ -46,18 +46,18 @@ class OrderController extends Controller implements HasMiddleware
     {
         $order = $this->orders->place($request->validated(), $request->user());
 
-        return (new OrderResource($order->load('placedBy:id,name')))->response()->setStatusCode(Response::HTTP_CREATED);
+        return (new OrderResource($order->load(['placedBy:id,name', 'latestPayment'])))->response()->setStatusCode(Response::HTTP_CREATED);
     }
 
     public function show(Order $order): OrderResource
     {
-        return new OrderResource($order->load(['items', 'placedBy:id,name']));
+        return new OrderResource($order->load(['items', 'placedBy:id,name', 'latestPayment']));
     }
 
     public function status(OrderStatusRequest $request, Order $order): OrderResource
     {
         $order = $this->orders->transition($order, $request->status());
 
-        return new OrderResource($order->load(['items', 'placedBy:id,name']));
+        return new OrderResource($order->load(['items', 'placedBy:id,name', 'latestPayment']));
     }
 }

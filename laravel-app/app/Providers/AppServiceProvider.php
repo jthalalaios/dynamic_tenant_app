@@ -3,7 +3,13 @@
 namespace App\Providers;
 
 use App\Authorization\PermissionRegistry;
+use App\Currency\ExchangeRateApiProvider;
+use App\Currency\ExchangeRateProvider;
+use App\Currency\ExchangeRateRepository;
+use App\Models\Appointment;
+use App\Models\Order;
 use App\Models\User;
+use App\Payments\PaymentManager;
 use App\Reverb\PubSubIncomingMessageHandler;
 use App\Services\Chat\ChatDirectory;
 use App\Support\ClientContext;
@@ -12,6 +18,8 @@ use App\Tenancy\Themes;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -33,6 +41,20 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(Themes::class);
         $this->app->scoped(ChatDirectory::class);
         $this->app->singleton(PermissionRegistry::class);
+        $this->app->singleton(PaymentManager::class);
+
+        // Scoped: rates are read once per request / queued job, and a long-running worker
+        // never keeps an old snapshot between jobs
+        $this->app->scoped(ExchangeRateRepository::class, fn ($app) => new ExchangeRateRepository(
+            $app->make('cache')->store(config('currency.exchange_rates.cache_store')),
+        ));
+
+        $this->app->bind(ExchangeRateProvider::class, fn ($app) => new ExchangeRateApiProvider(
+            $app->make(HttpFactory::class),
+            (string) config('currency.exchange_rates.url'),
+            config('currency.exchange_rates.key'),
+            (int) config('currency.exchange_rates.timeout', 10),
+        ));
 
         // Token-only API: the OAuth authorization server routes are not exposed
         Passport::ignoreRoutes();
@@ -47,6 +69,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Short, stable aliases in payments.payable_type instead of class names
+        Relation::morphMap([
+            'order' => Order::class,
+            'appointment' => Appointment::class,
+        ]);
+
         Passport::personalAccessTokensExpireIn(now()->addMinutes(config('tenancy.auth.token_ttl_minutes')));
 
         // Lets $user->can('patients.view'), Gate::allows() and `can:` middleware use the dynamic ACL
@@ -63,6 +91,9 @@ class AppServiceProvider extends ServiceProvider
 
         // Chat messages per member; also caps how fast a client can flood a room
         RateLimiter::for('chat', fn (Request $request) => Limit::perMinute(30)->by('chat:'.($request->user()?->id ?: $request->ip())));
+
+        // Provider webhooks come from a few IPs in bursts (retries, backlogs)
+        RateLimiter::for('webhooks', fn (Request $request) => Limit::perMinute(600)->by('webhook:'.$request->ip()));
 
         RateLimiter::for('verification', fn (Request $request) => Limit::perMinute(3)->by('verify:'.($request->user()?->id ?: $request->ip())));
 

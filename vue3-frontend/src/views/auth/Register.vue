@@ -89,7 +89,8 @@ async function onSubmit() {
       email: email.value,
       password: password.value,
       timezone: prefs.timezone,
-      locale: prefs.locale
+      locale: prefs.locale,
+      currency: prefs.currency
     })
     await router.replace(homePathFor(session.tenant.type, access.can))
   } catch (err) {

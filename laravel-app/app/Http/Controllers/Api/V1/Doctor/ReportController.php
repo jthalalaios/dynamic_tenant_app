@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Api\V1\Doctor;
 
+use App\Currency\Currency;
+use App\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
+use App\Models\Payment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -32,6 +35,13 @@ class ReportController extends Controller
                 'total' => (clone $base)->count(),
                 'by_status' => $breakdown('status'),
                 'by_reason' => $breakdown('reason'),
+                // Visit fees collected online over the period, in the base currency
+                'revenue_cents' => (int) Payment::query()
+                    ->where('status', PaymentStatus::Succeeded)
+                    ->where('payable_type', 'appointment')
+                    ->where('paid_at', '>=', $from)
+                    ->sum('base_amount_cents'),
+                'revenue_currency' => Currency::base()->code,
             ],
         ]);
     }

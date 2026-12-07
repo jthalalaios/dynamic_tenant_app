@@ -25,6 +25,8 @@ class PermissionSynchronizer
         $now = now();
 
         return DB::transaction(function () use ($definitions, $now) {
+            $known = Permission::query()->pluck('name')->all();
+
             Permission::query()->upsert(
                 $definitions->map(fn (array $p) => [...$p, 'created_at' => $now, 'updated_at' => $now])->all(),
                 ['name'],
@@ -33,11 +35,47 @@ class PermissionSynchronizer
 
             $pruned = Permission::query()->whereNotIn('name', $definitions->pluck('name'))->delete();
 
+            // Permissions new to this database (a release added them): grant them to the system
+            // roles that hold them by default, so existing workspaces get the feature too.
+            // Never touches permissions that already existed, so admins' customisations stay.
+            if ($known !== []) {
+                $this->grantNewDefaults(array_values(array_diff($definitions->pluck('name')->all(), $known)));
+            }
+
             // Every tenant's cached grants may reference changed or removed permissions
             Tenant::query()->pluck('id')->each(fn (int $id) => $this->cache->flushTenant($id));
 
             return ['synced' => $definitions->count(), 'pruned' => $pruned];
         });
+    }
+
+    /**
+     * @param  list<string>  $names  permissions created by this sync
+     */
+    private function grantNewDefaults(array $names): void
+    {
+        if ($names === []) {
+            return;
+        }
+
+        $ids = Permission::query()->whereIn('name', $names)->pluck('id', 'name');
+
+        Role::query()->withoutGlobalScopes()
+            ->where('is_system', true)
+            ->with('tenant:id,type')
+            ->lazyById()
+            ->each(function (Role $role) use ($ids) {
+                if ($role->tenant === null) {
+                    return;
+                }
+
+                $defaults = $this->registry->defaultRoles($role->tenant->type)[$role->slug]['permissions'] ?? [];
+                $grant = collect($defaults)->map(fn (string $name) => $ids[$name] ?? null)->filter()->values()->all();
+
+                if ($grant !== []) {
+                    $role->permissions()->syncWithoutDetaching($grant);
+                }
+            });
     }
 
     /**

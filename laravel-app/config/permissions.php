@@ -53,6 +53,7 @@ return [
                 'appointments.update' => 'Reschedule, complete or cancel appointments',
                 'appointments.delete' => 'Delete appointments',
                 'appointments.check-in' => 'Check patients in (requires being online)',
+                'appointments.pay' => 'Collect visit fees online (card checkout)',
             ],
             'presence' => [
                 'presence.toggle' => 'Go online / offline',
@@ -72,6 +73,7 @@ return [
                 'orders.view' => 'View orders',
                 'orders.create' => 'Place orders',
                 'orders.update' => 'Change order status',
+                'orders.pay' => 'Take online payments for orders (card checkout)',
             ],
             'marketing' => [
                 'marketing.view' => 'View marketing insights',
@@ -89,7 +91,7 @@ return [
                 'is_admin' => false,
                 'permissions' => [
                     'patients.view', 'patients.create', 'patients.update',
-                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in',
+                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in', 'appointments.pay',
                     'presence.toggle', 'reports.view',
                     'chat.view', 'chat.mute',
                 ],
@@ -99,7 +101,7 @@ return [
                 'is_admin' => false,
                 'permissions' => [
                     'patients.view', 'patients.create', 'patients.update',
-                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in',
+                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in', 'appointments.pay',
                     'presence.toggle',
                     'chat.view',
                 ],
@@ -113,14 +115,14 @@ return [
                 'is_admin' => false,
                 'permissions' => [
                     'products.view', 'products.create', 'products.update', 'products.delete',
-                    'orders.view', 'orders.create', 'orders.update', 'marketing.view',
+                    'orders.view', 'orders.create', 'orders.update', 'orders.pay', 'marketing.view',
                     'chat.view', 'chat.mute',
                 ],
             ],
             'sales' => [
                 'name' => 'Sales associate',
                 'is_admin' => false,
-                'permissions' => ['products.view', 'orders.view', 'orders.create', 'chat.view'],
+                'permissions' => ['products.view', 'orders.view', 'orders.create', 'orders.pay', 'chat.view'],
             ],
         ],
     ],

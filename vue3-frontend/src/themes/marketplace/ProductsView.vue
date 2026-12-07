@@ -34,7 +34,7 @@
           <template #body="{ data }">{{ data.category ?? '—' }}</template>
         </Column>
         <Column :header="t('marketplace.products.price')">
-          <template #body="{ data }">{{ fmt.money(data.price_cents, data.currency) }}</template>
+          <template #body="{ data }"><MoneyAmount :cents="data.price_cents" :currency="data.currency" /></template>
         </Column>
         <Column :header="t('marketplace.products.stock')">
           <template #body="{ data }">
@@ -71,12 +71,26 @@
         </div>
         <div class="field">
           <label for="price">{{ t('marketplace.products.price') }}</label>
-          <InputNumber inputId="price" v-model="form.price" mode="currency" :currency="form.currency" :locale="prefs.intl" :min="0" :invalid="!!errors.first('price_cents')" fluid />
+          <!-- :key re-creates the input when the currency changes, so it re-reads its decimals -->
+          <InputNumber
+            :key="form.currency"
+            inputId="price"
+            v-model="form.price"
+            mode="currency"
+            :currency="form.currency"
+            :locale="prefs.intl"
+            :minFractionDigits="priceDecimals"
+            :maxFractionDigits="priceDecimals"
+            :min="0"
+            :invalid="!!errors.first('price_cents')"
+            fluid
+          />
           <small v-if="errors.first('price_cents')" class="field-error">{{ errors.first('price_cents') }}</small>
         </div>
         <div class="field">
           <label for="currency">{{ t('marketplace.products.currency') }}</label>
-          <Select inputId="currency" v-model="form.currency" :options="['EUR', 'USD', 'GBP']" fluid />
+          <CurrencySelector v-model="form.currency" />
+          <small v-if="errors.first('currency')" class="field-error">{{ errors.first('currency') }}</small>
         </div>
         <div class="field">
           <label for="stock">{{ t('marketplace.products.stock') }}</label>
@@ -104,7 +118,7 @@
 </template>
 
 <script lang="ts" setup>
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useConfirm } from 'primevue/useconfirm'
@@ -116,19 +130,19 @@ import IconField from 'primevue/iconfield'
 import InputIcon from 'primevue/inputicon'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
-import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
+import CurrencySelector from '../../components/shared/CurrencySelector.vue'
 import { productsApi } from '../../api'
-import { usePreferencesStore } from '../../stores'
+import { usePreferencesStore, useUserStore } from '../../stores'
 import { usePaginatedList } from '../../composables/usePaginatedList'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
-import { useFormatters } from '../../composables/useFormatters'
-import { toCents } from '../../helpers/money'
+import { currencyDecimals, fromMinor, toMinor } from '../../helpers/money'
 import type { StoreProduct } from '../../types/models'
 
 const { t } = useI18n()
@@ -137,8 +151,8 @@ const router = useRouter()
 const confirm = useConfirm()
 const notify = useNotify()
 const errors = useFormErrors()
-const fmt = useFormatters()
 const prefs = usePreferencesStore()
+const user = useUserStore()
 const list = usePaginatedList(productsApi.list, { search: '' })
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -151,8 +165,10 @@ onUnmounted(() => clearTimeout(searchTimer))
 const dialogOpen = ref(false)
 const saving = ref(false)
 const editing = ref<StoreProduct | null>(null)
-const emptyForm = () => ({ sku: '', name: '', price: 0 as number | null, currency: 'EUR', stock: 0 as number | null, category: '', description: '', is_active: true })
+// New products are priced in the workspace's currency
+const emptyForm = () => ({ sku: '', name: '', price: 0 as number | null, currency: user.tenant?.currency ?? 'EUR', stock: 0 as number | null, category: '', description: '', is_active: true })
 const form = reactive(emptyForm())
+const priceDecimals = computed(() => currencyDecimals(form.currency))
 
 function openCreate() {
   editing.value = null
@@ -167,7 +183,7 @@ function openEdit(product: StoreProduct) {
   Object.assign(form, {
     sku: product.sku,
     name: product.name,
-    price: product.price_cents / 100,
+    price: fromMinor(product.price_cents, product.currency),
     currency: product.currency,
     stock: product.stock,
     category: product.category ?? '',
@@ -183,7 +199,7 @@ async function save() {
   const payload = {
     sku: form.sku,
     name: form.name,
-    price_cents: toCents(form.price),
+    price_cents: toMinor(form.price, form.currency),
     currency: form.currency,
     stock: form.stock ?? 0,
     category: form.category || null,

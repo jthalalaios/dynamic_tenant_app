@@ -20,7 +20,7 @@ class MemberRegistrar
     public function __construct(private readonly Workspaces $workspaces) {}
 
     /**
-     * @param  array{type: string, name: string, email: string, password: string, timezone?: ?string, locale?: ?string}  $data
+     * @param  array{type: string, name: string, email: string, password: string, timezone?: ?string, locale?: ?string, currency?: ?string}  $data
      */
     public function register(array $data): User
     {
@@ -38,6 +38,7 @@ class MemberRegistrar
                 'password' => $data['password'],
                 'timezone' => $data['timezone'] ?? null,
                 'locale' => $data['locale'] ?? null,
+                'currency' => $data['currency'] ?? null,
             ]);
 
             $role = Role::query()->withoutGlobalScopes()

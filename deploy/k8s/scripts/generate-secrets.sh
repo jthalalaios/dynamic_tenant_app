@@ -16,6 +16,10 @@ DB_PASSWORD=$(openssl rand -hex 24)
 REDIS_PASSWORD=$(openssl rand -hex 24)
 REVERB_APP_SECRET=$(openssl rand -hex 32)
 MAIL_PASSWORD=
+# Fill in: exchangerate-api.com key, Stripe secret key and webhook signing secret
+EXCHANGE_RATE_API_KEY=
+STRIPE_SECRET=
+STRIPE_WEBHOOK_SECRET=
 ENV
   echo "wrote $dir/app.env"
 fi

@@ -2,25 +2,40 @@
 
 namespace App\Services\Marketplace;
 
+use App\Currency\Currency;
+use App\Currency\CurrencyConverter;
 use App\Enums\OrderStatus;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
+use App\Payments\PaymentService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class OrderService
 {
+    public function __construct(
+        private readonly CurrencyConverter $converter,
+        private readonly PaymentService $payments,
+    ) {}
+
     /**
      * Place an order, reserving stock atomically.
      *
-     * @param  array{customer_name: string, customer_email?: ?string, items: list<array{product_id: int, quantity: int}>}  $data
+     * Products may be priced in different currencies: every line is converted into the order's
+     * currency (the request's, else the workspace's) at the current rate. The total is also kept
+     * in the base currency with the rate used, so reports stay correct when rates move.
+     *
+     * @param  array{customer_name: string, customer_email?: ?string, currency?: ?string, items: list<array{product_id: int, quantity: int}>}  $data
      */
     public function place(array $data, User $actor): Order
     {
-        return DB::transaction(function () use ($data, $actor) {
+        $currency = Currency::of($data['currency'] ?? $actor->tenant?->currency ?? Currency::base()->code);
+        $base = Currency::base();
+
+        return DB::transaction(function () use ($data, $actor, $currency, $base) {
             // Merge duplicate lines, then lock rows in a stable order to avoid deadlocks
             $quantities = collect($data['items'])
                 ->groupBy('product_id')
@@ -33,11 +48,6 @@ class OrderService
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
-
-            $currencies = $products->pluck('currency')->unique();
-            if ($currencies->count() > 1) {
-                throw new BusinessRuleException(__('messages.mixed_currencies'), 'mixed_currencies', 422);
-            }
 
             $lines = [];
             foreach ($quantities as $productId => $quantity) {
@@ -55,22 +65,36 @@ class OrderService
 
                 $product->decrement('stock', $quantity);
 
+                // Unit price in the order's currency, rounded once per unit like a price tag
+                $unit = $this->converter->convert($product->price_cents, $product->currency, $currency)->amount;
+                $lineTotal = $unit * $quantity;
+
                 $lines[] = [
                     'product_id' => $product->id,
                     'product_name' => $product->name,
-                    'unit_price_cents' => $product->price_cents,
+                    'source_currency' => $product->currency,
+                    'source_unit_price_cents' => $product->price_cents,
+                    'unit_price_cents' => $unit,
                     'quantity' => $quantity,
-                    'line_total_cents' => $product->price_cents * $quantity,
+                    'line_total_cents' => $lineTotal,
+                    'base_line_total_cents' => $this->converter->convert($lineTotal, $currency, $base)->amount,
                 ];
             }
+
+            $total = array_sum(array_column($lines, 'line_total_cents'));
+            $toBase = $this->converter->convert($total, $currency, $base);
 
             $order = Order::query()->create([
                 'number' => $this->nextNumber(),
                 'customer_name' => $data['customer_name'],
                 'customer_email' => $data['customer_email'] ?? null,
                 'status' => OrderStatus::Pending,
-                'total_cents' => array_sum(array_column($lines, 'line_total_cents')),
-                'currency' => $currencies->first() ?? 'EUR',
+                'total_cents' => $total,
+                'currency' => $currency->code,
+                'base_currency' => $base->code,
+                'base_total_cents' => $toBase->amount,
+                // Units of the order's currency per 1 unit of the base currency
+                'exchange_rate' => (string) $this->converter->rate($base, $currency),
                 'placed_by' => $actor->getKey(),
             ]);
 
@@ -82,7 +106,7 @@ class OrderService
 
     public function transition(Order $order, OrderStatus $next): Order
     {
-        return DB::transaction(function () use ($order, $next) {
+        $order = DB::transaction(function () use ($order, $next) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->getKey());
 
             if (! $order->status->canTransitionTo($next)) {
@@ -102,10 +126,23 @@ class OrderService
                 }
             }
 
-            $order->update(['status' => $next]);
+            // "Mark paid" by hand (cash, bank transfer) records when, like an online payment does
+            $order->update([
+                'status' => $next,
+                'paid_at' => $next === OrderStatus::Paid ? ($order->paid_at ?? now()) : $order->paid_at,
+            ]);
 
             return $order;
         });
+
+        // After the commit: closes open checkouts at the provider and flags captured money for refund
+        if ($next === OrderStatus::Cancelled) {
+            $this->payments->payableCancelled($order);
+        } elseif ($next === OrderStatus::Paid) {
+            $this->payments->voidOpenCheckouts($order);
+        }
+
+        return $order;
     }
 
     private function nextNumber(): string

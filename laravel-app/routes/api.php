@@ -10,7 +10,9 @@ use App\Http\Controllers\Api\V1\Auth\PasswordResetController;
 use App\Http\Controllers\Api\V1\Auth\ProfileController;
 use App\Http\Controllers\Api\V1\Chat;
 use App\Http\Controllers\Api\V1\Doctor;
+use App\Http\Controllers\Api\V1\ExchangeRateController;
 use App\Http\Controllers\Api\V1\Marketplace;
+use App\Http\Controllers\Api\V1\Payments;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -32,6 +34,15 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->name('api.v1.')->group(function () {
 
     Route::get('app', AppConfigController::class)->name('app');
+
+    // Public: approximate conversions for display (charges use the API's own conversion)
+    Route::get('exchange-rates', ExchangeRateController::class)->middleware('throttle:api')->name('exchange-rates');
+
+    // Payment provider callbacks: no token, authenticated by the provider's signature
+    Route::post('payments/webhooks/{provider}', Payments\PaymentWebhookController::class)
+        ->middleware('throttle:webhooks')
+        ->where('provider', '[a-z0-9_-]+')
+        ->name('payments.webhook');
 
     Route::prefix('auth')->name('auth.')->middleware('throttle:auth')->group(function () {
         Route::post('login', [AuthController::class, 'login'])->name('login');
@@ -68,6 +79,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->middleware('permission:roles.view|roles.create|roles.update')
                 ->name('permissions.index');
         });
+
+        // Checkout status after returning from the provider (orders and visit fees)
+        Route::get('payments/{payment}', [Payments\PaymentController::class, 'show'])
+            ->middleware('permission:orders.view|appointments.view')
+            ->whereUuid('payment')
+            ->name('payments.show');
 
         // Live chat: available to every tenant type. Realtime events go through Reverb
         // (routes/channels.php); moderation rules live in App\Services\Chat\ChatModeration.
@@ -112,6 +129,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             Route::apiResource('patients', Doctor\PatientController::class);
 
+            Route::post('appointments/{appointment}/payments', [Doctor\AppointmentPaymentController::class, 'store'])
+                ->middleware('permission:appointments.pay')
+                ->name('appointments.payments.store');
             Route::post('appointments/{appointment}/check-in', [Doctor\AppointmentController::class, 'checkIn'])->name('appointments.check-in');
             Route::patch('appointments/{appointment}/status', [Doctor\AppointmentController::class, 'status'])->name('appointments.status');
             Route::apiResource('appointments', Doctor\AppointmentController::class);
@@ -128,6 +148,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             Route::apiResource('products', Marketplace\ProductController::class);
 
+            Route::post('orders/{order}/payments', [Marketplace\OrderPaymentController::class, 'store'])
+                ->middleware('permission:orders.pay')
+                ->name('orders.payments.store');
             Route::patch('orders/{order}/status', [Marketplace\OrderController::class, 'status'])->name('orders.status');
             Route::apiResource('orders', Marketplace\OrderController::class)->except(['update', 'destroy']);
         });

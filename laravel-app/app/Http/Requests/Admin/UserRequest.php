@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Currency\Currency;
 use App\Http\Requests\ApiRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -24,6 +25,7 @@ class UserRequest extends ApiRequest
                 : ['sometimes', 'nullable', 'string', Password::defaults()],
             'timezone' => ['sometimes', 'nullable', 'timezone:all'],
             'locale' => ['sometimes', 'nullable', Rule::in(config('tenancy.locales'))],
+            'currency' => ['sometimes', 'nullable', 'string', Rule::in(Currency::codes())],
             'is_active' => ['sometimes', 'boolean'],
             'role_ids' => [$creating ? 'present' : 'sometimes', 'array'],
             'role_ids.*' => ['integer', 'distinct', Rule::exists('roles', 'id')->where('tenant_id', tenant_id())],

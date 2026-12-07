@@ -19,12 +19,13 @@
     </div>
 
     <template #footer>
-      <span class="product-card__price">{{ price }}</span>
+      <MoneyAmount class="product-card__price" :cents="product.price_cents" :currency="product.currency" />
       <Button
         class="product-card__add"
-        :label="t('cards.addToCart')"
-        icon="pi pi-shopping-cart"
+        :label="requiresSignIn ? t('cards.signInToBuy') : t('cards.addToCart')"
+        :icon="requiresSignIn ? 'pi pi-lock' : 'pi pi-shopping-cart'"
         size="small"
+        :outlined="requiresSignIn"
         :disabled="product.stock === 0"
         @click="emit('add', product)"
       />
@@ -38,19 +39,19 @@ import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
 import Tag from 'primevue/tag'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
+import MoneyAmount from '../../components/shared/MoneyAmount.vue'
 import type { Product } from '../../types/app'
 
 const LOW_STOCK_THRESHOLD = 10
 
-const props = defineProps<{ product: Product }>()
+const props = withDefaults(defineProps<{
+  product: Product
+  /** Guests must sign in before adding to the cart: the button says so, the parent redirects */
+  requiresSignIn?: boolean
+}>(), { requiresSignIn: false })
 const emit = defineEmits<{ add: [product: Product] }>()
 
-const { t, locale } = useI18n()
-
-const price = computed(() =>
-  new Intl.NumberFormat(locale.value === 'el' ? 'el-GR' : 'en-US', { style: 'currency', currency: 'USD' })
-    .format(props.product.price)
-)
+const { t } = useI18n()
 
 const stockLabel = computed(() => {
   if (props.product.stock === 0) return t('cards.soldOut')

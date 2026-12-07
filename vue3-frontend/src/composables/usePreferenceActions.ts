@@ -4,7 +4,7 @@ import { useAuthStore, usePreferencesStore } from '../stores'
 import { useNotify } from './useNotify'
 
 /**
- * Change locale/timezone: applied locally right away and, for signed-in
+ * Change locale/timezone/currency: applied locally right away and, for signed-in
  * users, saved to their profile so every device follows.
  */
 export function usePreferenceActions() {
@@ -12,7 +12,7 @@ export function usePreferenceActions() {
   const prefs = usePreferencesStore()
   const notify = useNotify()
 
-  async function persist(payload: { locale?: LocaleCode; timezone?: string }): Promise<void> {
+  async function persist(payload: { locale?: LocaleCode; timezone?: string; currency?: string }): Promise<void> {
     if (!auth.isAuthenticated) return
     try {
       await auth.applySession(await authApi.updateProfile(payload))
@@ -31,5 +31,10 @@ export function usePreferenceActions() {
     await persist({ timezone: tz })
   }
 
-  return { changeLocale, changeTimezone }
+  async function changeCurrency(code: string): Promise<void> {
+    prefs.setCurrency(code)
+    await persist({ currency: code })
+  }
+
+  return { changeLocale, changeTimezone, changeCurrency }
 }

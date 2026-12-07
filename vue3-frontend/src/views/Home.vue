@@ -13,10 +13,11 @@ import ProductCard from '../themes/marketplace/ProductCard.vue'
 import { getSampleVisitors } from '../themes/doctor/visitors'
 import { getSampleProducts } from '../themes/marketplace/products'
 import { getDomainForTheme } from '../config/appDomains'
-import { useThemeStore } from '../stores'
+import { useAuthStore, useThemeStore } from '../stores'
 import type { Product, Visitor } from '../types/app'
 
 const router = useRouter()
+const auth = useAuthStore()
 const themeStore = useThemeStore()
 const toast = useToast()
 const { t } = useI18n()
@@ -55,7 +56,22 @@ const carouselResponsive = [
   { breakpoint: '640px', numVisible: 1, numScroll: 1 }
 ]
 
+/**
+ * The landing page is public, so its sample cards are only a preview: checking a patient in
+ * and adding to the cart are account actions. Guests are sent to sign in (or sign up) and,
+ * afterwards, to the real feature; nothing on this page changes for them.
+ */
+const signedIn = computed(() => auth.isAuthenticated)
+
+function requireSignIn(message: string, redirect: string): boolean {
+  if (signedIn.value) return false
+  toast.add({ severity: 'info', summary: t('guest.signInRequired'), detail: message, life: 4000 })
+  void router.push({ name: 'signin', query: { redirect } })
+  return true
+}
+
 function checkIn(visitor: Visitor) {
+  if (requireSignIn(t('guest.checkInNeedsAccount'), '/clinic/appointments')) return
   const target = visitors.value.find((v) => v.id === visitor.id)
   if (target) target.status = 'checkedIn'
 }
@@ -65,6 +81,7 @@ function showDetails(visitor: Visitor) {
 }
 
 function addToCart(product: Product) {
+  if (requireSignIn(t('guest.cartNeedsAccount'), '/market/orders?new=1')) return
   toast.add({ severity: 'success', summary: t('cards.addToCart'), detail: t('cards.addedToCart', { name: product.name }), life: 3000 })
 }
 
@@ -96,7 +113,7 @@ function goDashboard() { router.push(domain.value.dashboardRoute) }
           >
             <template #item="{ data }">
               <div class="hero__slide">
-                <VisitorCard :visitor="data" @check-in="checkIn" @details="showDetails" />
+                <VisitorCard :visitor="data" :requiresSignIn="!signedIn" @check-in="checkIn" @details="showDetails" />
               </div>
             </template>
           </Carousel>
@@ -111,7 +128,7 @@ function goDashboard() { router.push(domain.value.dashboardRoute) }
           >
             <template #item="{ data }">
               <div class="hero__slide">
-                <ProductCard :product="data" @add="addToCart" />
+                <ProductCard :product="data" :requiresSignIn="!signedIn" @add="addToCart" />
               </div>
             </template>
           </Carousel>

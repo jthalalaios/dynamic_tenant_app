@@ -47,7 +47,9 @@
     "inStock": "In stock",
     "lowStock": "Only {count} left",
     "soldOut": "Sold out",
-    "rating": "Rated {rating} out of 5"
+    "rating": "Rated {rating} out of 5",
+    "signInToCheckIn": "Sign in to check in",
+    "signInToBuy": "Sign in to buy"
   },
   "doctor": {
     "reasons": {
@@ -93,7 +95,11 @@
         "completed": "Complete",
         "cancelled": "Cancel visit",
         "noShow": "No-show"
-      }
+      },
+      "fee": "Fee",
+      "noFee": "No fee",
+      "feeLocked": "Paid or payment in progress: the fee can no longer change.",
+      "payTitle": "Visit fee: {name}, {when}"
     },
     "patients": {
       "title": "Patients",
@@ -121,7 +127,9 @@
       "byStatus": "By status",
       "byReason": "By reason",
       "count": "Count",
-      "share": "Share"
+      "share": "Share",
+      "feesCollected": "Fees collected",
+      "feesCaption": "Paid online in the last {days} days"
     }
   },
   "marketplace": {
@@ -189,7 +197,10 @@
         "delivered": "Delivered",
         "cancelled": "Cancel"
       },
-      "confirmCancel": "Cancel order {number}? This cannot be undone."
+      "confirmCancel": "Cancel order {number}? This cannot be undone.",
+      "billIn": "Bill in",
+      "convertedNote": "Prices converted at the latest rate; the final amount is set when the order is placed.",
+      "payTitle": "Order {number}"
     },
     "insights": {
       "title": "Marketing insights",
@@ -328,7 +339,7 @@
       "metrics": {
         "revenue": {
           "title": "Revenue",
-          "value": "$12.4k",
+          "value": "12.4k €",
           "caption": "This week"
         },
         "orders": {
@@ -386,6 +397,15 @@
       "shipped": "Shipped",
       "delivered": "Delivered",
       "cancelled": "Cancelled"
+    },
+    "payment": {
+      "pending": "Pending",
+      "succeeded": "Paid",
+      "failed": "Failed",
+      "expired": "Expired",
+      "cancelled": "Cancelled",
+      "refunded": "Refunded",
+      "needsRefund": "Needs refund"
     }
   },
   "permissionGroups": {
@@ -419,7 +439,8 @@
     "security": "Security",
     "currentPassword": "Current password",
     "changePassword": "Change password",
-    "passwordChanged": "Password changed."
+    "passwordChanged": "Password changed.",
+    "currencyHint": "Amounts are also shown in this currency, e.g. {example}. Your workspace bills in {workspace}."
   },
   "admin": {
     "users": {
@@ -556,5 +577,40 @@
     "loadMoreMembers": "Load more",
     "noMembersFound": "No members found.",
     "loadingMembers": "Loading members…"
+  },
+  "guest": {
+    "signInRequired": "Sign in required",
+    "checkInNeedsAccount": "Checking patients in needs a staff account. Sign in or create one to continue.",
+    "cartNeedsAccount": "Sign in or create an account to add products to your cart."
+  },
+  "currency": {
+    "label": "Currency",
+    "approxHint": "Approximate value in your currency, at the latest exchange rate"
+  },
+  "payments": {
+    "column": "Payment",
+    "payByCard": "Pay by card",
+    "collectFee": "Collect fee",
+    "dialogTitle": "Card payment",
+    "amountDue": "Amount due",
+    "payIn": "Pay in",
+    "estimate": "Estimated charge",
+    "noRates": "Exchange rates are not available right now.",
+    "rateNote": "The exact amount is converted at checkout with the latest rate.",
+    "secureNote": "You will continue on the payment provider's secure page.",
+    "continue": "Continue to payment",
+    "returnCancelled": "Payment cancelled. Nothing was charged.",
+    "confirming": "Confirming your payment…",
+    "returnSucceeded": "Payment received. Thank you!",
+    "stillProcessing": "Your payment is still being processed. Its status will update shortly.",
+    "status": {
+      "pending": "Payment pending",
+      "succeeded": "Paid",
+      "failed": "Payment failed",
+      "expired": "Checkout expired",
+      "cancelled": "Payment cancelled",
+      "refunded": "Refunded",
+      "needs_refund": "Needs refund"
+    }
   }
 }
