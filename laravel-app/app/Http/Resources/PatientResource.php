@@ -20,7 +20,10 @@ class PatientResource extends JsonResource
             'phone' => $this->phone,
             'date_of_birth' => $this->date_of_birth?->toDateString(),
             'gender' => $this->gender,
-            'notes' => $this->notes,
+            // Clinical notes are for staff; a patient reading their own record does not see them
+            'notes' => $this->when($request->user()?->hasPermission('patients.view') ?? false, fn () => $this->notes),
+            // The member account linked to this record (patient self-service)
+            'account' => $this->whenLoaded('user', fn () => $this->user ? ['id' => $this->user->id, 'name' => $this->user->name, 'email' => $this->user->email] : null),
             'created_at' => to_user_timezone($this->created_at),
         ];
     }

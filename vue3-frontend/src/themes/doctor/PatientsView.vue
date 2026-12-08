@@ -22,6 +22,12 @@
         </Column>
         <Column field="phone" :header="t('doctor.patients.phone')" />
         <Column field="email" :header="t('auth.email')" />
+        <Column :header="t('doctor.patients.account')">
+          <template #body="{ data }">
+            <span v-if="data.account" :title="data.account.email"><i class="pi pi-user" aria-hidden="true"></i> {{ data.account.name }}</span>
+            <span v-else class="muted">—</span>
+          </template>
+        </Column>
         <Column :header="t('common.actions')" headerClass="row-actions">
           <template #body="{ data }">
             <div class="row-actions">
@@ -62,6 +68,12 @@
         <div class="field">
           <label for="gender">{{ t('doctor.patients.gender') }}</label>
           <Select inputId="gender" v-model="form.gender" :options="genderOptions" optionLabel="label" optionValue="value" showClear fluid />
+        </div>
+        <div class="field field--full">
+          <label for="p_account">{{ t('doctor.patients.accountEmail') }}</label>
+          <InputText id="p_account" v-model="form.account_email" type="email" autocomplete="off" :invalid="!!errors.first('account_email')" fluid />
+          <small v-if="errors.first('account_email')" class="field-error">{{ errors.first('account_email') }}</small>
+          <small v-else class="muted">{{ t('doctor.patients.accountHint') }}</small>
         </div>
         <div class="field field--full">
           <label for="p_notes">{{ t('common.notes') }}</label>
@@ -118,7 +130,9 @@ const emptyForm = () => ({
   phone: '',
   dob: null as Date | null,
   gender: null as Patient['gender'],
-  notes: ''
+  notes: '',
+  /** Member account the patient signs in with, to see and check in their own visits */
+  account_email: ''
 })
 const form = reactive(emptyForm())
 
@@ -139,7 +153,8 @@ function openEdit(patient: Patient) {
     phone: patient.phone ?? '',
     dob: patient.date_of_birth ? wallTimeToDate(`${patient.date_of_birth}T00:00`) : null,
     gender: patient.gender,
-    notes: patient.notes ?? ''
+    notes: patient.notes ?? '',
+    account_email: patient.account?.email ?? ''
   })
   dialogOpen.value = true
 }
@@ -154,7 +169,9 @@ async function save() {
     phone: form.phone || null,
     date_of_birth: form.dob ? dateToIsoDay(form.dob) : null,
     gender: form.gender,
-    notes: form.notes || null
+    notes: form.notes || null,
+    // Empty = no linked account (unlinks one that was there)
+    account_email: form.account_email.trim() || null
   }
   try {
     if (editing.value) await patients.update(editing.value.id, payload)

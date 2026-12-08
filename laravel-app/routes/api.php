@@ -113,6 +113,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->middleware('throttle:chat')
                 ->name('messages.store');
             Route::delete('messages/{message}', [Chat\MessageController::class, 'destroy'])->name('messages.destroy');
+            // Live rooms store nothing, so their messages are addressed by room + id
+            Route::delete('rooms/{room}/live-messages/{id}', [Chat\MessageController::class, 'destroyLive'])
+                ->whereNumber('id')
+                ->name('messages.destroy-live');
 
             Route::get('members', Chat\MemberController::class)->name('members.index');
 
@@ -122,8 +126,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         });
 
         Route::prefix('doctor')->name('doctor.')->middleware('tenant.type:doctor')->group(function () {
+            // Today's check-in queue: doctors and administrators only (everyone else sees their own visits)
             Route::get('dashboard', Doctor\DashboardController::class)
-                ->middleware('permission:appointments.view')
+                ->middleware('permission:appointments.check-in')
                 ->name('dashboard');
 
             Route::get('reports/summary', [Doctor\ReportController::class, 'summary'])
@@ -145,7 +150,15 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('appointments/{appointment}/payments', [Doctor\AppointmentPaymentController::class, 'store'])
                 ->middleware('permission:appointments.pay')
                 ->name('appointments.payments.store');
+            // Patient self-service: the member's own visits
+            Route::get('my/appointments', Doctor\MyAppointmentController::class)
+                ->middleware('permission:appointments.self')
+                ->name('my.appointments');
+
+            // Check-in, its undo and cancel: any visit for doctors, own visits for patients (AppointmentPolicy)
             Route::post('appointments/{appointment}/check-in', [Doctor\AppointmentController::class, 'checkIn'])->name('appointments.check-in');
+            Route::delete('appointments/{appointment}/check-in', [Doctor\AppointmentController::class, 'undoCheckIn'])->name('appointments.check-in.undo');
+            Route::post('appointments/{appointment}/cancel', [Doctor\AppointmentController::class, 'cancel'])->name('appointments.cancel');
             Route::patch('appointments/{appointment}/status', [Doctor\AppointmentController::class, 'status'])->name('appointments.status');
             Route::apiResource('appointments', Doctor\AppointmentController::class);
         });

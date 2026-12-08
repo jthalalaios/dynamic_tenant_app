@@ -5,12 +5,13 @@ import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
 import Carousel from 'primevue/carousel'
+import Skeleton from 'primevue/skeleton'
 import BaseCard from '../components/shared/cards/BaseCard.vue'
 import StatCard from '../components/shared/cards/StatCard.vue'
 import FeatureCard from '../components/shared/cards/FeatureCard.vue'
 import VisitorCard from '../themes/doctor/VisitorCard.vue'
 import ProductCard from '../themes/marketplace/ProductCard.vue'
-import { getSampleVisitors } from '../themes/doctor/visitors'
+import { useClinicHome } from '../themes/doctor/useClinicHome'
 import { getSampleProducts } from '../themes/marketplace/products'
 import { getDomainForTheme } from '../config/appDomains'
 import { useAccessStore, useAuthStore, useThemeStore, useUserStore } from '../stores'
@@ -50,7 +51,6 @@ const content = computed(() => {
   }
 })
 
-const visitors = ref<Visitor[]>(getSampleVisitors())
 const products = ref<Product[]>(getSampleProducts())
 
 // One card beside the hero text on desktop; two once the hero stacks full-width; one on phones
@@ -73,11 +73,36 @@ function requireSignIn(message: string, redirect: string): boolean {
   return true
 }
 
-function checkIn(visitor: Visitor) {
-  if (requireSignIn(t('guest.checkInNeedsAccount'), '/clinic/appointments')) return
-  const target = visitors.value.find((v) => v.id === visitor.id)
-  if (target) target.status = 'checkedIn'
+/**
+ * Clinic: real data, by role, never samples. Doctors and administrators get today's check-in
+ * queue and numbers; any other signed-in clinic account only their own upcoming visits; guests
+ * nothing (no queue, no numbers): patients' visits are never shown to anyone else.
+ */
+const clinic = useClinicHome(isDoctor)
+const showAside = computed(() => !isDoctor.value || clinic.mode.value !== 'none')
+const asideTitle = computed(() => (clinic.mode.value === 'mine' ? t('home.doctor.myVisitsTitle') : content.value.carouselTitle))
+
+/** "At a glance": the shop's showcase numbers, or the clinic's live ones for doctors only */
+interface GlanceCard {
+  key: string
+  label: string
+  value: string | number
+  caption: string
+  icon: string
+  trend?: string
+  trendDirection?: 'up' | 'down'
 }
+
+const glance = computed<GlanceCard[]>(() => {
+  if (!isDoctor.value) return content.value.metrics
+  const s = clinic.stats.value
+  if (clinic.mode.value !== 'queue' || !s) return []
+  return [
+    { key: 'waiting', label: t('doctor.dashboard.stats.waiting'), value: s.waiting, caption: t('doctor.dashboard.stats.waitingCaption'), icon: 'pi pi-hourglass' },
+    { key: 'checkedIn', label: t('doctor.dashboard.stats.checkedIn'), value: s.checked_in, caption: t('doctor.dashboard.stats.checkedInCaption'), icon: 'pi pi-check-circle' },
+    { key: 'patients', label: t('nav.patients'), value: s.patients, caption: t('home.doctor.patientsCaption'), icon: 'pi pi-heart' }
+  ]
+})
 
 function showDetails(visitor: Visitor) {
   toast.add({ severity: 'info', summary: visitor.name, detail: `${visitor.time} • ${t(`doctor.reasons.${visitor.reason}`)}`, life: 3000 })
@@ -117,23 +142,39 @@ function goDashboard() {
             <Button :label="cta.label" :icon="cta.icon" size="large" @click="goDashboard" />
           </div>
         </div>
-        <div class="hero__right">
-          <p class="hero__carousel-title">{{ content.carouselTitle }}</p>
-          <Carousel
-            v-if="isDoctor"
-            :key="'visitors'"
-            :value="visitors"
-            :numVisible="1"
-            :numScroll="1"
-            :responsiveOptions="carouselResponsive"
-            class="hero__carousel"
-          >
-            <template #item="{ data }">
-              <div class="hero__slide">
-                <VisitorCard :visitor="data" :requiresSignIn="!signedIn" @check-in="checkIn" @details="showDetails" />
-              </div>
-            </template>
-          </Carousel>
+        <div v-if="showAside" class="hero__right">
+          <p class="hero__carousel-title">{{ isDoctor ? asideTitle : content.carouselTitle }}</p>
+          <template v-if="isDoctor">
+            <Skeleton v-if="!clinic.loaded.value" height="12rem" borderRadius="18px" class="hero__placeholder" />
+            <BaseCard v-else-if="!clinic.visitors.value.length" padding="lg" class="hero__placeholder">
+              <p class="muted">{{ clinic.mode.value === 'mine' ? t('doctor.myVisits.emptyUpcoming') : t('doctor.dashboard.emptyQueue') }}</p>
+            </BaseCard>
+            <Carousel
+              v-else
+              :key="clinic.mode.value"
+              :value="clinic.visitors.value"
+              :numVisible="1"
+              :numScroll="1"
+              :responsiveOptions="carouselResponsive"
+              class="hero__carousel"
+            >
+              <template #item="{ data }">
+                <div class="hero__slide">
+                  <VisitorCard
+                    :visitor="data"
+                    :canCheckIn="data.canCheckIn"
+                    :canUndo="data.canUndo"
+                    :checkInDisabled="!data.isMine && !clinic.presence.online"
+                    :checkInHint="t('presence.offlineBanner')"
+                    :loading="clinic.busyId.value === data.id"
+                    @check-in="clinic.checkIn"
+                    @undo-check-in="clinic.undoCheckIn"
+                    @details="showDetails"
+                  />
+                </div>
+              </template>
+            </Carousel>
+          </template>
           <Carousel
             v-else
             :key="'products'"
@@ -153,13 +194,13 @@ function goDashboard() {
       </div>
     </BaseCard>
 
-    <section class="fade-up">
+    <section v-if="glance.length" class="fade-up">
       <div class="section-head">
         <h2>{{ t('home.sections.glance') }}</h2>
       </div>
       <div class="card-grid card-grid--stats">
         <StatCard
-          v-for="metric in content.metrics"
+          v-for="metric in glance"
           :key="metric.key"
           :label="metric.label"
           :value="metric.value"
@@ -217,6 +258,9 @@ function goDashboard() {
 }
 .hero__cta {
   margin-top: 1.4rem;
+}
+.hero__placeholder {
+  margin: 0.5rem 0.4rem 0.9rem;
 }
 .hero__carousel-title {
   color: var(--muted);

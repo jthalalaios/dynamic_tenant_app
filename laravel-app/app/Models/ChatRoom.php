@@ -18,11 +18,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * - admins:   administrators only
  * - roles:    members holding one of the room's roles (see roles())
  *
+ * Live rooms (keeps_history = false, e.g. each workspace's Global room) deliver messages over
+ * the websocket only: nothing is stored, so there is no history, unread count or read marker.
+ *
  * Administrators can enter every room. Route model binding ({room}) only resolves
  * rooms the signed-in user may enter, so a restricted room is a 404 for others,
  * on the API and on the websocket channels alike.
  */
-#[Fillable(['tenant_id', 'name', 'slug', 'description', 'icon', 'is_default', 'is_locked', 'audience', 'created_by'])]
+#[Fillable(['tenant_id', 'name', 'slug', 'description', 'icon', 'is_default', 'is_locked', 'keeps_history', 'audience', 'created_by'])]
 class ChatRoom extends Model
 {
     use BelongsToTenant;
@@ -43,6 +46,7 @@ class ChatRoom extends Model
 
     protected $attributes = [
         'audience' => self::AUDIENCE_EVERYONE,
+        'keeps_history' => true,
     ];
 
     protected function casts(): array
@@ -50,7 +54,16 @@ class ChatRoom extends Model
         return [
             'is_default' => 'boolean',
             'is_locked' => 'boolean',
+            'keeps_history' => 'boolean',
         ];
+    }
+
+    /**
+     * Messages are broadcast and never stored (see ChatService::send()).
+     */
+    public function isLive(): bool
+    {
+        return ! $this->keeps_history;
     }
 
     /**

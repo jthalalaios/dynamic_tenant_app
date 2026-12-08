@@ -10,11 +10,8 @@ export const appDomains: Record<string, AppDomainConfig> = {
     heroSubtitle: 'A modern clinic experience with dynamic cards, live metrics, animated sections, and reusable domain-aware components.',
     ctaLabel: 'Open Dashboard',
     ctaIcon: 'pi pi-chart-line',
-    metrics: [
-      { key: 'visitors', icon: 'pi pi-users', trend: '+12%', trendDirection: 'up' },
-      { key: 'patients', icon: 'pi pi-heart', trend: '+4%', trendDirection: 'up' },
-      { key: 'reports', icon: 'pi pi-file', trend: '-2', trendDirection: 'down' }
-    ],
+    // Live numbers for doctors come from the API (Home); nothing is made up for anyone else
+    metrics: [],
     features: [
       { key: 'appointments', icon: 'pi pi-calendar' },
       { key: 'patients', icon: 'pi pi-id-card' },

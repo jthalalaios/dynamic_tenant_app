@@ -9,6 +9,14 @@ use App\Models\User;
 use App\Payments\PaymentService;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * Appointment state changes. Who may ask for one is AppointmentPolicy's call (HTTP layer);
+ * the rules every caller must respect (jobs, console, ...) are enforced here:
+ *
+ * - the status machine (AppointmentStatus::transitions());
+ * - staff acting on someone else's visit must be online; a patient acting on their own is not
+ *   staff on duty, so presence does not apply to them.
+ */
 class AppointmentService
 {
     public function __construct(
@@ -16,18 +24,12 @@ class AppointmentService
         private readonly PaymentService $payments,
     ) {}
 
-    /**
-     * Check a patient in. The acting user must be online; enforced here as well as
-     * by route middleware so the rule holds for every caller (jobs, console, ...).
-     */
     public function checkIn(Appointment $appointment, User $actor): Appointment
     {
-        if (! $this->presence->isOnline($actor)) {
-            throw new BusinessRuleException(__('messages.must_be_online'), 'user_offline');
-        }
+        $this->assertOnDutyUnlessOwner($appointment, $actor);
 
         return DB::transaction(function () use ($appointment, $actor) {
-            $appointment = Appointment::query()->lockForUpdate()->findOrFail($appointment->getKey());
+            $appointment = $this->lock($appointment);
 
             $this->assertTransition($appointment, AppointmentStatus::CheckedIn);
 
@@ -41,14 +43,41 @@ class AppointmentService
         });
     }
 
+    /**
+     * Undo a check-in: the visit is waiting again and no longer records who checked it in.
+     */
+    public function undoCheckIn(Appointment $appointment, User $actor): Appointment
+    {
+        $this->assertOnDutyUnlessOwner($appointment, $actor);
+
+        return DB::transaction(function () use ($appointment) {
+            $appointment = $this->lock($appointment);
+
+            $this->assertTransition($appointment, AppointmentStatus::Scheduled);
+
+            $appointment->forceFill([
+                'status' => AppointmentStatus::Scheduled,
+                'checked_in_at' => null,
+                'checked_in_by' => null,
+            ])->save();
+
+            return $appointment;
+        });
+    }
+
     public function transition(Appointment $appointment, AppointmentStatus $next, User $actor): Appointment
     {
+        // Check-in and its undo carry their own bookkeeping (who, when) and presence rule
         if ($next === AppointmentStatus::CheckedIn) {
             return $this->checkIn($appointment, $actor);
         }
 
+        if ($next === AppointmentStatus::Scheduled) {
+            return $this->undoCheckIn($appointment, $actor);
+        }
+
         $appointment = DB::transaction(function () use ($appointment, $next) {
-            $appointment = Appointment::query()->lockForUpdate()->findOrFail($appointment->getKey());
+            $appointment = $this->lock($appointment);
 
             $this->assertTransition($appointment, $next);
 
@@ -68,6 +97,18 @@ class AppointmentService
         }
 
         return $appointment;
+    }
+
+    private function assertOnDutyUnlessOwner(Appointment $appointment, User $actor): void
+    {
+        if (! $appointment->isOwnedBy($actor) && ! $this->presence->isOnline($actor)) {
+            throw new BusinessRuleException(__('messages.must_be_online'), 'user_offline');
+        }
+    }
+
+    private function lock(Appointment $appointment): Appointment
+    {
+        return Appointment::query()->lockForUpdate()->findOrFail($appointment->getKey());
     }
 
     private function assertTransition(Appointment $appointment, AppointmentStatus $next): void

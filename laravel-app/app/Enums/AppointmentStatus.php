@@ -20,7 +20,8 @@ enum AppointmentStatus: string
     {
         return match ($this) {
             self::Scheduled => [self::CheckedIn, self::Cancelled, self::NoShow],
-            self::CheckedIn => [self::InProgress, self::Completed, self::Cancelled],
+            // Back to Scheduled = the check-in is undone (wrong patient, stepped out)
+            self::CheckedIn => [self::InProgress, self::Completed, self::Cancelled, self::Scheduled],
             self::InProgress => [self::Completed],
             self::Completed, self::Cancelled, self::NoShow => [],
         };

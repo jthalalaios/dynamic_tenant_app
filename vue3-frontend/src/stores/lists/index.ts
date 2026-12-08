@@ -31,6 +31,12 @@ export const useAppointmentsStore = defineListStore<Appointment, { date: string;
   }
 )
 
+/** The signed-in patient's own visits: upcoming (from today, soonest first) or past (latest first) */
+export const useMyVisitsStore = defineListStore<Appointment, { when: 'upcoming' | 'past' }>('my-visits', {
+  fetch: appointmentsApi.mine,
+  filters: () => ({ when: 'upcoming' })
+})
+
 export const useProductsStore = defineListStore<StoreProduct, { search: string }, ProductPayload>('products', {
   fetch: productsApi.list,
   filters: () => ({ search: '' }),

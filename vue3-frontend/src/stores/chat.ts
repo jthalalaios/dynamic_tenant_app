@@ -12,6 +12,8 @@ const TYPING_TTL_MS = 4_000
 const TYPING_THROTTLE_MS = 2_500
 /** Resync interval while the websocket is down or not configured */
 const POLL_MS = 10_000
+/** Live rooms keep only what arrived this session, and at most this many messages per room */
+const LIVE_KEEP = 200
 
 interface TypingEntry {
   name: string
@@ -39,6 +41,10 @@ function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMes
  * - `private-chat.tenant.{id}`: workspace signals; a room change only says "rooms
  *   changed", and we re-fetch the list the API filters for us.
  * - `presence-chat.room.{room}`: who has the open room on screen, plus "typing".
+ *
+ * Live rooms (`keeps_history: false`, the Global room) store nothing server side: there is no
+ * history to load and no read marker to sync. Their list is what arrived since the chat
+ * started (capped), and their unread count lives here only.
  *
  * The API is the authority: moderation rules mirrored here only decide which
  * buttons to show.
@@ -82,6 +88,10 @@ export const useChatStore = defineStore('chat', () => {
   const defaultRoom = computed(() => rooms.value.find((r) => r.is_default) ?? rooms.value[0] ?? null)
   const totalUnread = computed(() => rooms.value.reduce((sum, r) => sum + (r.unread_count ?? 0), 0))
   const liveMutes = computed(() => mutes.value.filter(isLive))
+
+  function isLiveRoom(roomId: number): boolean {
+    return rooms.value.find((r) => r.id === roomId)?.keeps_history === false
+  }
 
   // ---------------------------------------------------------------- moderation
 
@@ -213,7 +223,12 @@ export const useChatStore = defineStore('chat', () => {
   /** The rooms we may enter (the API filters by audience), then follow exactly their feeds */
   async function refreshRooms(): Promise<void> {
     const response = await chatApi.rooms()
-    rooms.value = response.data
+    // A live room's unread count and preview exist only in this session: carry them over
+    const previous = new Map(rooms.value.map((r) => [r.id, r]))
+    rooms.value = response.data.map((room) => {
+      const before = previous.get(room.id)
+      return room.keeps_history || !before ? room : { ...room, unread_count: before.unread_count ?? 0, last_message: before.last_message ?? null }
+    })
     mutes.value = response.meta.mutes
     roles.value = response.meta.roles ?? []
 
@@ -234,6 +249,13 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Newest page; replaces the list when it no longer overlaps (we missed more than a page) */
   async function loadLatest(roomId: number): Promise<void> {
+    // Nothing is stored for a live room: keep what arrived this session, ask nothing
+    if (isLiveRoom(roomId)) {
+      messages[roomId] ??= []
+      hasMore[roomId] = false
+      return
+    }
+
     const response = await chatApi.messages(roomId)
     const current = messages[roomId]
     const overlaps = current?.length && response.data.length && response.data[0].id <= current[current.length - 1].id
@@ -291,6 +313,8 @@ export const useChatStore = defineStore('chat', () => {
 
       const lastId = list[list.length - 1].id
       room.unread_count = 0
+      // No read marker for a live room (nothing stored to mark)
+      if (!room.keeps_history) return
       if ((lastReadSent[room.id] ?? 0) >= lastId) return
       lastReadSent[room.id] = lastId
       void chatApi.markRead(room.id, lastId).catch(() => delete lastReadSent[room.id])
@@ -308,7 +332,8 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function deleteMessage(message: ChatMessage): Promise<void> {
-    await chatApi.deleteMessage(message.id)
+    if (isLiveRoom(message.room_id)) await chatApi.deleteLiveMessage(message.room_id, message.id)
+    else await chatApi.deleteMessage(message.id)
     removeMessage(message.room_id, message.id)
   }
 
@@ -421,8 +446,13 @@ export const useChatStore = defineStore('chat', () => {
 
   function receive(message: ChatMessage): void {
     const list = messages[message.room_id]
-    // Rooms never opened load their history on first open; no need to keep a partial list
-    if (list) messages[message.room_id] = mergeMessages(list, [message])
+    if (isLiveRoom(message.room_id)) {
+      // Live: this session is the only history there is, even for a room not opened yet
+      messages[message.room_id] = mergeMessages(list ?? [], [message]).slice(-LIVE_KEEP)
+    } else if (list) {
+      // Rooms never opened load their history on first open; no need to keep a partial list
+      messages[message.room_id] = mergeMessages(list, [message])
+    }
 
     const room = rooms.value.find((r) => r.id === message.room_id)
     if (room) {
@@ -445,7 +475,8 @@ export const useChatStore = defineStore('chat', () => {
       const remaining = messages[roomId]
       room.last_message = remaining?.length ? remaining[remaining.length - 1] : null
     }
-    refreshRoomsSoon()
+    // Stored rooms: the API recounts unread and the preview; a live room has nothing to recount
+    if (!isLiveRoom(roomId)) refreshRoomsSoon()
   }
 
   function applyMuteChange({ action, mute: changed }: MuteEvent): void {

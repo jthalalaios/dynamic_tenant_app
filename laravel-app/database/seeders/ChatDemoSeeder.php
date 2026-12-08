@@ -19,16 +19,14 @@ use Illuminate\Database\Seeder;
  */
 class ChatDemoSeeder extends Seeder
 {
-    /** tenant slug => [extra room, conversation as [author email, room slug, text]] */
+    /**
+     * tenant slug => [optional extra room, conversation as [author email, room slug, text]].
+     * Nothing is seeded in Global: it is a live room and keeps no history.
+     */
     private const DEMO = [
         'acme-clinic' => [
-            'room' => ['slug' => 'front-desk', 'name' => 'Front desk', 'icon' => 'calendar', 'description' => 'Arrivals, delays and walk-ins.'],
             'messages' => [
                 ['admin@clinic.test', 'announcements', 'Welcome to the clinic chat! Please keep patient details out of the open rooms.'],
-                ['reception@clinic.test', 'general', 'Good morning everyone ☀️'],
-                ['doctor@clinic.test', 'general', 'Morning! I am running ten minutes late after rounds.'],
-                ['reception@clinic.test', 'front-desk', 'Two walk-ins waiting, I have put them on the list.'],
-                ['admin@clinic.test', 'general', 'Thanks both, coffee is on me today.'],
                 ['doctor@clinic.test', 'doctors', 'Can someone cover my 15:00 follow-up?'],
                 ['admin@clinic.test', 'doctors', 'I will take it, Bob.'],
                 ['admin@clinic.test', 'admins', 'Reminder: review the new roles before Friday.'],
@@ -38,7 +36,6 @@ class ChatDemoSeeder extends Seeder
             'room' => ['slug' => 'sales-floor', 'name' => 'Sales floor', 'icon' => 'shopping-cart', 'description' => 'Orders, stock and customer questions.'],
             'messages' => [
                 ['admin@market.test', 'announcements', 'Flash sale starts Friday at 10:00. Stock up on headphones!'],
-                ['sales@market.test', 'general', 'Hi team 👋'],
                 ['manager@market.test', 'sales-floor', 'The Voyager backpack is out of stock, please offer the Aurora bundle instead.'],
                 ['sales@market.test', 'sales-floor', 'Got it, thanks Max.'],
                 ['manager@market.test', 'managers', 'Weekly stock count moves to Thursday.'],
@@ -64,13 +61,15 @@ class ChatDemoSeeder extends Seeder
     }
 
     /**
-     * @param  array{room: array<string, string>, messages: list<array{0: string, 1: string, 2: string}>}  $demo
+     * @param  array{room?: array<string, string>, messages: list<array{0: string, 1: string, 2: string}>}  $demo
      */
     private function seedTenant(Tenant $tenant, array $demo): void
     {
-        // Global, Announcements, Admins and the theme's role rooms (idempotent, by slug)
+        // Global (live), Announcements, Admins and the theme's role rooms (idempotent, by slug)
         $this->chat->provisionDefaultRooms();
-        ChatRoom::query()->firstOrCreate(['tenant_id' => $tenant->id, 'slug' => $demo['room']['slug']], $demo['room']);
+        if (isset($demo['room'])) {
+            ChatRoom::query()->firstOrCreate(['tenant_id' => $tenant->id, 'slug' => $demo['room']['slug']], $demo['room']);
+        }
 
         // Only this organization's own messages: the global room is visible to everyone
         if (ChatMessage::query()->where('tenant_id', $tenant->id)->exists()) {

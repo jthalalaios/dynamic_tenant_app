@@ -36,6 +36,7 @@
           <div class="conversation-head__title">
             <h2>
               {{ room.name }}
+              <span v-if="!room.keeps_history" class="live-tag" :title="t('chat.liveHint')"><i class="pi pi-bolt" aria-hidden="true"></i>{{ t('chat.live') }}</span>
               <span v-if="room.is_locked" class="locked-tag"><i class="pi pi-lock" aria-hidden="true"></i>{{ t('chat.locked') }}</span>
               <span v-if="room.audience === 'admins'" class="audience-tag" :title="t('chat.audience.adminsHint')"><i class="pi pi-shield" aria-hidden="true"></i>{{ t('chat.audience.admins') }}</span>
               <span v-else-if="room.audience === 'roles'" class="audience-tag" :title="t('chat.audience.rolesHint', { roles: roleNames })"><i class="pi pi-users" aria-hidden="true"></i>{{ roleNames }}</span>
@@ -424,6 +425,18 @@ onBeforeUnmount(() => chat.closeRoom())
   font-weight: 700;
 }
 .audience-tag .pi,
+.live-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.live-tag .pi,
 .locked-tag .pi {
   font-size: 0.65rem;
 }

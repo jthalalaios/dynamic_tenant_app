@@ -12,6 +12,7 @@ export {
   useUsersStore,
   usePatientsStore,
   useAppointmentsStore,
+  useMyVisitsStore,
   useProductsStore,
   useOrdersStore,
   resetListStores,

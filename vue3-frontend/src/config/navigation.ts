@@ -10,6 +10,8 @@ export interface NavLink {
   to: string
   /** Shown when the user holds any of these permissions */
   permission?: PermissionCheck
+  /** ...and hidden when they hold any of these (a page superseded by a fuller one) */
+  hiddenWith?: PermissionCheck
 }
 
 export interface NavSection {
@@ -31,8 +33,10 @@ const CHAT_LINK: NavLink = { key: 'chat', label: 'nav.chat', icon: 'pi pi-commen
 /** Day-to-day menu per tenant type; each entry mirrors its route's permission */
 const MAIN_MENU: Record<TenantType, NavLink[]> = {
   doctor: [
-    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-th-large', to: '/clinic', permission: 'appointments.view' },
+    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-th-large', to: '/clinic', permission: 'appointments.check-in' },
     { key: 'appointments', label: 'nav.appointments', icon: 'pi pi-calendar', to: '/clinic/appointments', permission: 'appointments.view' },
+    // Patients' own visits; staff see theirs in the full appointment list, so the entry is theirs only
+    { key: 'my-visits', label: 'nav.myVisits', icon: 'pi pi-calendar-clock', to: '/clinic/my-visits', permission: 'appointments.self', hiddenWith: 'appointments.view' },
     { key: 'patients', label: 'nav.patients', icon: 'pi pi-id-card', to: '/clinic/patients', permission: 'patients.view' },
     { key: 'reports', label: 'nav.reports', icon: 'pi pi-chart-bar', to: '/clinic/reports', permission: 'reports.view' },
     CHAT_LINK
@@ -57,6 +61,10 @@ const ADMIN_SECTION: NavSection = {
   ]
 }
 
+function visible(item: NavLink, can: (check?: PermissionCheck) => boolean): boolean {
+  return can(item.permission) && !(item.hiddenWith !== undefined && can(item.hiddenWith))
+}
+
 export interface Navigation {
   main: NavLink[]
   admin: NavSection | null
@@ -67,15 +75,15 @@ export interface Navigation {
  * Home + Chat); admins (who hold every permission) also see the administration section.
  */
 export function buildNavigation(type: TenantType, can: (check?: PermissionCheck) => boolean): Navigation {
-  const main = [HOME_LINK, ...MAIN_MENU[type].filter((item) => can(item.permission))]
-  const adminItems = ADMIN_SECTION.items.filter((item) => can(item.permission))
+  const main = [HOME_LINK, ...MAIN_MENU[type].filter((item) => visible(item, can))]
+  const adminItems = ADMIN_SECTION.items.filter((item) => visible(item, can))
 
   return { main, admin: adminItems.length ? { ...ADMIN_SECTION, items: adminItems } : null }
 }
 
 /** The first workspace page the user may open (Home's main button); null when there is none */
 export function workspaceLinkFor(type: TenantType, can: (check?: PermissionCheck) => boolean): NavLink | null {
-  return MAIN_MENU[type].find((item) => can(item.permission)) ?? null
+  return MAIN_MENU[type].find((item) => visible(item, can)) ?? null
 }
 
 /** After sign-in, sign-up or email confirmation: home, or the "verify your email" notice first */

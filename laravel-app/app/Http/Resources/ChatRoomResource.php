@@ -19,6 +19,8 @@ class ChatRoomResource extends JsonResource
             'icon' => $this->icon,
             'is_default' => $this->is_default,
             'is_locked' => $this->is_locked,
+            // false = live room: messages are delivered in real time and never stored (no history)
+            'keeps_history' => $this->keeps_history,
             // everyone | admins | roles
             'audience' => $this->audience,
             'roles' => $this->whenLoaded('roles', fn ($roles) => $roles->map(fn ($role) => ['id' => $role->id, 'name' => $role->name, 'slug' => $role->slug])->values()),

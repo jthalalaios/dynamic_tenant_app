@@ -49,8 +49,8 @@
     "lowStock": "Only {count} left",
     "soldOut": "Sold out",
     "rating": "Rated {rating} out of 5",
-    "signInToCheckIn": "Sign in to check in",
-    "signInToBuy": "Sign in to buy"
+    "signInToBuy": "Sign in to buy",
+    "undoCheckIn": "Undo check-in"
   },
   "doctor": {
     "reasons": {
@@ -77,7 +77,8 @@
         "staffOnline": "Staff online",
         "staffOnlineCaption": "Ready to check patients in"
       },
-      "emptyQueue": "No visits left for today."
+      "emptyQueue": "No visits left for today.",
+      "checkInUndoneToast": "{name} is waiting again."
     },
     "appointments": {
       "title": "Appointments",
@@ -118,7 +119,10 @@
         "male": "Male",
         "other": "Other"
       },
-      "confirmDelete": "Delete {name}? Their appointments are kept."
+      "confirmDelete": "Delete {name}? Their appointments are kept.",
+      "account": "Account",
+      "accountEmail": "Linked account (email)",
+      "accountHint": "The patient's sign-in email. Linked patients see their own visits and can check in, undo it or cancel."
     },
     "reports": {
       "title": "Clinic reports",
@@ -131,6 +135,20 @@
       "share": "Share",
       "feesCollected": "Fees collected",
       "feesCaption": "Paid online in the last {days} days"
+    },
+    "myVisits": {
+      "title": "My visits",
+      "subtitle": "Check in when you arrive, undo it if you step out, or cancel a visit.",
+      "upcoming": "Upcoming",
+      "past": "Past",
+      "doctor": "Doctor",
+      "emptyUpcoming": "You have no upcoming visits.",
+      "emptyPast": "You have no past visits.",
+      "checkedIn": "You are checked in. Please take a seat.",
+      "checkInUndone": "Your check-in was undone.",
+      "cancelled": "Your visit was cancelled.",
+      "cancelTitle": "Cancel visit",
+      "cancelConfirm": "Cancel your visit on {when}?"
     }
   },
   "marketplace": {
@@ -224,7 +242,8 @@
     "administration": "Administration",
     "users": "Team",
     "roles": "Roles & permissions",
-    "chat": "Chat"
+    "chat": "Chat",
+    "myVisits": "My visits"
   },
   "auth": {
     "welcomeBack": "Welcome back",
@@ -300,23 +319,6 @@
       "heroTitle": "Manage visitors, patients, and appointments in one calm workspace.",
       "heroSubtitle": "A modern clinic experience with dynamic cards, live metrics, animated sections, and reusable domain-aware components.",
       "ctaLabel": "Open Dashboard",
-      "metrics": {
-        "visitors": {
-          "title": "Visitors",
-          "value": "24",
-          "caption": "Checked in today"
-        },
-        "patients": {
-          "title": "Patients",
-          "value": "128",
-          "caption": "Active records"
-        },
-        "reports": {
-          "title": "Reports",
-          "value": "9",
-          "caption": "Ready to review"
-        }
-      },
       "features": {
         "appointments": {
           "title": "Appointments",
@@ -330,7 +332,9 @@
           "title": "Reports",
           "body": "Track clinic performance with clear, shareable insights."
         }
-      }
+      },
+      "myVisitsTitle": "Your upcoming visits",
+      "patientsCaption": "Patient records"
     },
     "marketplace": {
       "experience": "Marketplace experience",
@@ -582,11 +586,13 @@
     "presenceConnecting": "Connecting… online members appear once the chat is live.",
     "matchCount": "{shown} of {total}",
     "noOnlineMatch": "Nobody online matches your search.",
-    "moreOnline": "and {count} more: type a name to narrow the list"
+    "moreOnline": "and {count} more: type a name to narrow the list",
+    "live": "Live",
+    "liveHint": "Live room: messages are delivered in real time and never saved. You see what is sent while you are here.",
+    "liveEmpty": "Nothing yet. Messages sent while you are here appear live and are not saved."
   },
   "guest": {
     "signInRequired": "Sign in required",
-    "checkInNeedsAccount": "Checking patients in needs a staff account. Sign in or create one to continue.",
     "cartNeedsAccount": "Sign in or create an account to add products to your cart."
   },
   "currency": {

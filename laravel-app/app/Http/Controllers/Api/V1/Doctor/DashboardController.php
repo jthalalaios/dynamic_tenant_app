@@ -21,6 +21,7 @@ class DashboardController extends Controller
         $range = [$now->copy()->startOfDay()->utc(), $now->copy()->endOfDay()->utc()];
 
         $today = Appointment::query()
+            // One day of one clinic: small and served by (tenant_id, scheduled_at)
             ->with(['patient', 'doctor:id,name', 'checkedInBy:id,name'])
             ->whereBetween('scheduled_at', $range)
             ->orderBy('scheduled_at')
@@ -35,7 +36,7 @@ class DashboardController extends Controller
                     'waiting' => $count(AppointmentStatus::Scheduled),
                     'checked_in' => $count(AppointmentStatus::CheckedIn, AppointmentStatus::InProgress),
                     'completed' => $count(AppointmentStatus::Completed),
-                    'patients' => Patient::query()->count(),
+                    'patients' => Patient::cachedCount((int) tenant_id()),
                     'staff_online' => PresenceSession::query()
                         ->open()
                         ->where('last_heartbeat_at', '>=', now()->subMinutes(config('tenancy.presence.timeout_minutes')))

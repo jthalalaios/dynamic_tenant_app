@@ -109,8 +109,17 @@ export interface Patient {
   phone: string | null
   date_of_birth: string | null
   gender: 'female' | 'male' | 'other' | null
-  notes: string | null
+  /** Staff only: absent when a patient reads their own record */
+  notes?: string | null
+  /** Member account linked to the record (patient self-service) */
+  account?: PatientAccount | null
   created_at: string
+}
+
+export interface PatientAccount {
+  id: number
+  name: string
+  email: string
 }
 
 export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_progress' | 'completed' | 'cancelled' | 'no_show'
@@ -131,7 +140,12 @@ export interface Appointment {
   allowed_transitions: AppointmentStatus[]
   checked_in_at: string | null
   completed_at: string | null
-  notes: string | null
+  /** Staff only: absent when a patient reads their own visit */
+  notes?: string | null
+  /** The viewer is this visit's patient (no need to be online to act on it) */
+  is_mine: boolean
+  /** What the viewer may do now: their rights and the status machine, as decided by the API */
+  abilities: AppointmentAbilities
   /** Visit fee in minor units of `currency` (0 = not billed) */
   fee_cents: number
   currency: string
@@ -143,6 +157,12 @@ export interface Appointment {
   patient?: Patient
   doctor?: UserRef | null
   checked_in_by?: UserRef | null
+}
+
+export interface AppointmentAbilities {
+  check_in: boolean
+  undo_check_in: boolean
+  cancel: boolean
 }
 
 export interface Presence {
@@ -312,6 +332,8 @@ export interface ChatRoom {
   is_default: boolean
   /** Locked: only administrators may post */
   is_locked: boolean
+  /** false = live room (the Global room): messages arrive in real time and are never stored, so there is no history */
+  keeps_history: boolean
   audience: ChatAudience
   /** Allowed roles when the audience is "roles" */
   roles?: ChatRoleRef[]

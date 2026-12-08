@@ -52,7 +52,9 @@ return [
                 'appointments.create' => 'Book appointments',
                 'appointments.update' => 'Reschedule, complete or cancel appointments',
                 'appointments.delete' => 'Delete appointments',
-                'appointments.check-in' => 'Check patients in (requires being online)',
+                // Acting on anyone's visit (staff). Patients use appointments.self for their own visits
+                'appointments.check-in' => 'Check any patient in or undo it (requires being online)',
+                'appointments.self' => 'Check in, undo the check-in or cancel your own appointments',
                 'appointments.pay' => 'Collect visit fees online (card checkout)',
             ],
             'presence' => [
@@ -85,13 +87,14 @@ return [
         'doctor' => [
             'admin' => ['name' => 'Administrator', 'is_admin' => true, 'permissions' => []],
             // Self-registered users start here (tenancy.registration.role) until an admin promotes them
-            'member' => ['name' => 'Member', 'is_admin' => false, 'permissions' => ['chat.view']],
+            // Patients: a member linked to a patient record manages their own visits only
+            'member' => ['name' => 'Member', 'is_admin' => false, 'permissions' => ['chat.view', 'appointments.self']],
             'doctor' => [
                 'name' => 'Doctor',
                 'is_admin' => false,
                 'permissions' => [
                     'patients.view', 'patients.create', 'patients.update',
-                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in', 'appointments.pay',
+                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in', 'appointments.self', 'appointments.pay',
                     'presence.toggle', 'reports.view',
                     'chat.view', 'chat.mute',
                 ],
@@ -101,7 +104,8 @@ return [
                 'is_admin' => false,
                 'permissions' => [
                     'patients.view', 'patients.create', 'patients.update',
-                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.check-in', 'appointments.pay',
+                    // Front desk books and reschedules; checking other people in is the doctors' call
+                    'appointments.view', 'appointments.create', 'appointments.update', 'appointments.self', 'appointments.pay',
                     'presence.toggle',
                     'chat.view',
                 ],

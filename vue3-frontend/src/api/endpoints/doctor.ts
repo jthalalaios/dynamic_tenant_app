@@ -1,5 +1,5 @@
-import { http, resource } from '../http'
-import type { Resource } from '../../types/api'
+import { http, resource, type ListFetcher } from '../http'
+import type { Paginated, Resource } from '../../types/api'
 import type {
   Appointment,
   AppointmentReason,
@@ -11,7 +11,10 @@ import type {
   ReportSummary
 } from '../../types/models'
 
-export type PatientPayload = Partial<Omit<Patient, 'id' | 'full_name' | 'created_at'>>
+export type PatientPayload = Partial<Omit<Patient, 'id' | 'full_name' | 'created_at' | 'account'>> & {
+  /** Link the record to this clinic's member account with that email; null unlinks */
+  account_email?: string | null
+}
 
 export interface AppointmentPayload {
   patient_id: number
@@ -30,7 +33,13 @@ export const patientsApi = resource<Patient, PatientPayload>('/doctor/patients')
 
 export const appointmentsApi = {
   ...resource<Appointment, AppointmentPayload>('/doctor/appointments'),
+  /** Doctors: any visit (while online). Everyone else: only their own visits */
   checkIn: (id: number) => http.post<Resource<Appointment>>(`/doctor/appointments/${id}/check-in`).then((r) => r.data),
+  undoCheckIn: (id: number) => http.delete<Resource<Appointment>>(`/doctor/appointments/${id}/check-in`).then((r) => r.data),
+  cancel: (id: number) => http.post<Resource<Appointment>>(`/doctor/appointments/${id}/cancel`).then((r) => r.data),
+  /** The signed-in patient's own visits */
+  mine: ((params, options) =>
+    http.get<Paginated<Appointment>>('/doctor/my/appointments', params, { signal: options?.signal })) as ListFetcher<Appointment>,
   setStatus: (id: number, status: AppointmentStatus) =>
     http.patch<Resource<Appointment>>(`/doctor/appointments/${id}/status`, { status }).then((r) => r.data),
   /** Start (or resume) the hosted card checkout for the visit fee */

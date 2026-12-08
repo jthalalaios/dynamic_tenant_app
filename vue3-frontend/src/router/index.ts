@@ -19,8 +19,10 @@ const routes: RouteRecordRaw[] = [
     path: '/clinic',
     meta: { requiresAuth: true, tenant: 'doctor' },
     children: [
-      { path: '', name: 'clinic.dashboard', component: () => import('../themes/doctor/DoctorDashboard.vue'), meta: { permission: 'appointments.view', title: 'nav.dashboard' } },
+      // Today's check-in queue: doctors and administrators only
+      { path: '', name: 'clinic.dashboard', component: () => import('../themes/doctor/DoctorDashboard.vue'), meta: { permission: 'appointments.check-in', title: 'nav.dashboard' } },
       { path: 'appointments', name: 'clinic.appointments', component: () => import('../themes/doctor/AppointmentsView.vue'), meta: { permission: 'appointments.view', title: 'nav.appointments' } },
+      { path: 'my-visits', name: 'clinic.my-visits', component: () => import('../themes/doctor/MyVisitsView.vue'), meta: { permission: 'appointments.self', title: 'nav.myVisits' } },
       { path: 'patients', name: 'clinic.patients', component: () => import('../themes/doctor/PatientsView.vue'), meta: { permission: 'patients.view', title: 'nav.patients' } },
       { path: 'reports', name: 'clinic.reports', component: () => import('../themes/doctor/ReportsView.vue'), meta: { permission: 'reports.view', title: 'nav.reports' } }
     ]

@@ -4,7 +4,6 @@ use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsureRole;
 use App\Http\Middleware\EnsureTenantType;
-use App\Http\Middleware\EnsureUserIsOnline;
 use App\Http\Middleware\ResolveClientTheme;
 use App\Http\Middleware\ResolveTenant;
 use App\Http\Middleware\SetClientPreferences;
@@ -44,7 +43,6 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant.type' => EnsureTenantType::class,
             'permission' => EnsurePermission::class,
             'role' => EnsureRole::class,
-            'online' => EnsureUserIsOnline::class,
             'user.locale' => SetUserLocale::class,
             // Replaces Laravel's redirecting `verified` with a JSON one for the token API
             'verified' => EnsureEmailIsVerified::class,

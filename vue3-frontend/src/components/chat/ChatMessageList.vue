@@ -16,6 +16,8 @@
           <span class="message-list__intro-icon"><i :class="`pi pi-${room.icon}`" aria-hidden="true"></i></span>
           <h3>{{ room.name }}</h3>
           <p class="muted">{{ room.description || t('chat.beginning', { room: room.name }) }}</p>
+          <!-- A live room has no history: say so instead of implying the conversation starts here -->
+          <p v-if="!room.keeps_history" class="message-list__live muted"><i class="pi pi-bolt" aria-hidden="true"></i> {{ t('chat.liveHint') }}</p>
         </div>
       </div>
 
@@ -27,7 +29,7 @@
       </template>
 
       <p v-else-if="!messages.length" class="message-list__empty muted">
-        <i class="pi pi-comments" aria-hidden="true"></i> {{ t('chat.empty') }}
+        <i class="pi pi-comments" aria-hidden="true"></i> {{ room.keeps_history ? t('chat.empty') : t('chat.liveEmpty') }}
       </p>
 
       <template v-for="item in items" :key="item.key">
@@ -302,6 +304,9 @@ onMounted(() => void nextTick(() => scrollToBottom()))
 .message-list__intro p {
   max-width: 44ch;
   font-size: 0.9rem;
+}
+.message-list__live {
+  font-size: 0.85rem;
 }
 .message-list__empty {
   padding: 2rem 0;

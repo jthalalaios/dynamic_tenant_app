@@ -9,6 +9,8 @@ return [
     'account_disabled' => 'Your account has been disabled.',
     'feature_unavailable' => 'This feature is not available for your organization.',
     'must_be_online' => 'You must be online to check patients in.',
+    'patient_account_not_found' => 'No account of this clinic uses that email.',
+    'patient_account_taken' => 'That account is already linked to another patient.',
     'invalid_transition' => 'Cannot change status from :from to :to.',
     'cannot_deactivate_self' => 'You cannot deactivate your own account.',
     'cannot_delete_self' => 'You cannot delete your own account.',

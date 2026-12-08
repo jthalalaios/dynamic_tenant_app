@@ -23,16 +23,31 @@
 
     <template #footer>
       <Button :label="t('cards.details')" icon="pi pi-search" size="small" text @click="emit('details', visitor)" />
+      <!-- Only actions the viewer may take are shown: a member never sees other people's check-in -->
       <Button
-        class="visitor-card__checkin"
-        :label="isCheckedIn ? t('cards.checkedIn') : requiresSignIn ? t('cards.signInToCheckIn') : t('cards.checkIn')"
-        :icon="isCheckedIn ? 'pi pi-check-circle' : requiresSignIn ? 'pi pi-lock' : 'pi pi-check'"
+        v-if="!isCheckedIn && canCheckIn"
+        class="visitor-card__action"
+        :label="t('cards.checkIn')"
+        icon="pi pi-check"
         size="small"
-        :outlined="!isCheckedIn"
-        :disabled="isCheckedIn || checkInDisabled"
+        outlined
+        :disabled="checkInDisabled"
         :loading="loading"
-        :title="!isCheckedIn && checkInDisabled ? checkInHint : undefined"
+        :title="checkInDisabled ? checkInHint : undefined"
         @click="emit('checkIn', visitor)"
+      />
+      <Button
+        v-else-if="isCheckedIn && canUndo"
+        class="visitor-card__action"
+        :label="t('cards.undoCheckIn')"
+        icon="pi pi-undo"
+        size="small"
+        severity="secondary"
+        outlined
+        :disabled="checkInDisabled"
+        :loading="loading"
+        :title="checkInDisabled ? checkInHint : undefined"
+        @click="emit('undoCheckIn', visitor)"
       />
     </template>
   </BaseCard>
@@ -50,15 +65,18 @@ import { initials as toInitials } from '../../helpers/text'
 
 const props = withDefaults(defineProps<{
   visitor: Visitor
-  /** e.g. the user is offline or lacks the check-in permission */
+  /** The viewer may check this visitor in (the API's abilities.check_in); hidden otherwise */
+  canCheckIn?: boolean
+  /** The viewer may undo this visitor's check-in (abilities.undo_check_in); hidden otherwise */
+  canUndo?: boolean
+  /** Shown but not usable right now, e.g. staff who are offline */
   checkInDisabled?: boolean
   /** Explains why check-in is disabled (shown as a tooltip) */
   checkInHint?: string
   loading?: boolean
-  /** Guests must sign in before checking anyone in: the button says so, the parent redirects */
-  requiresSignIn?: boolean
 }>(), {
-  requiresSignIn: false,
+  canCheckIn: false,
+  canUndo: false,
   checkInDisabled: false,
   checkInHint: '',
   loading: false
@@ -66,6 +84,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   details: [visitor: Visitor]
   checkIn: [visitor: Visitor]
+  undoCheckIn: [visitor: Visitor]
 }>()
 
 const { t } = useI18n()
@@ -110,7 +129,7 @@ const initials = computed(() => toInitials(props.visitor.name))
 .visitor-card__status {
   padding: 0 1.1rem 1rem;
 }
-.visitor-card__checkin {
+.visitor-card__action {
   margin-left: auto;
 }
 </style>

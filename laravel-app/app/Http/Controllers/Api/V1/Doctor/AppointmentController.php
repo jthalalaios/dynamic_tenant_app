@@ -19,11 +19,15 @@ use Illuminate\Http\Response;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class AppointmentController extends Controller implements HasMiddleware
 {
     use ResourcePermissions;
+
+    /** Everything AppointmentResource renders, in one round trip per relation */
+    private const RELATIONS = ['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment'];
 
     public function __construct(private readonly AppointmentService $appointments) {}
 
@@ -31,7 +35,9 @@ class AppointmentController extends Controller implements HasMiddleware
     {
         return [
             ...self::permissionMiddleware('appointments', ['status' => 'update']),
-            new Middleware(['permission:appointments.check-in', 'online'], only: ['checkIn']),
+            // Check-in, its undo and cancel are open to patients for their own visits:
+            // AppointmentPolicy decides per visit, the service enforces presence for staff
+            new Middleware('permission:appointments.check-in|appointments.self|appointments.update', only: ['checkIn', 'undoCheckIn', 'cancel']),
         ];
     }
 
@@ -44,7 +50,7 @@ class AppointmentController extends Controller implements HasMiddleware
         ]);
 
         $appointments = Appointment::query()
-            ->with(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment'])
+            ->with(self::RELATIONS)
             ->when($request->date('date', 'Y-m-d', user_timezone()), function ($q, Carbon $day) {
                 // A calendar day in the viewer's timezone, translated to a UTC range
                 $q->whereBetween('scheduled_at', [$day->copy()->startOfDay()->utc(), $day->copy()->endOfDay()->utc()]);
@@ -52,6 +58,7 @@ class AppointmentController extends Controller implements HasMiddleware
             ->when($request->enum('status', AppointmentStatus::class), fn ($q, AppointmentStatus $s) => $q->where('status', $s))
             ->when($request->filled('patient_id'), fn ($q) => $q->where('patient_id', $request->integer('patient_id')))
             ->orderBy('scheduled_at')
+            ->orderBy('id')
             ->paginate($this->perPage($request));
 
         return AppointmentResource::collection($appointments);
@@ -61,14 +68,14 @@ class AppointmentController extends Controller implements HasMiddleware
     {
         $appointment = Appointment::query()->create($request->payload());
 
-        return (new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'latestPayment'])))
+        return (new AppointmentResource($appointment->load(self::RELATIONS)))
             ->response()
             ->setStatusCode(Response::HTTP_CREATED);
     }
 
     public function show(Appointment $appointment): AppointmentResource
     {
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
+        return new AppointmentResource($appointment->load(self::RELATIONS));
     }
 
     public function update(AppointmentRequest $request, Appointment $appointment): AppointmentResource
@@ -85,7 +92,7 @@ class AppointmentController extends Controller implements HasMiddleware
 
         $appointment->update($payload);
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
+        return new AppointmentResource($appointment->load(self::RELATIONS));
     }
 
     public function destroy(Appointment $appointment): Response
@@ -96,19 +103,52 @@ class AppointmentController extends Controller implements HasMiddleware
     }
 
     /**
-     * Check the patient in. Requires appointments.check-in and an online presence session.
+     * Check the patient in: doctors for any visit (while online), patients for their own.
      */
     public function checkIn(Request $request, Appointment $appointment): AppointmentResource
     {
+        Gate::authorize('checkIn', $appointment);
+
         $appointment = $this->appointments->checkIn($appointment, $request->user());
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
+        return new AppointmentResource($appointment->load(self::RELATIONS));
+    }
+
+    /**
+     * Undo a check-in: same rights as checking in.
+     */
+    public function undoCheckIn(Request $request, Appointment $appointment): AppointmentResource
+    {
+        Gate::authorize('undoCheckIn', $appointment);
+
+        $appointment = $this->appointments->undoCheckIn($appointment, $request->user());
+
+        return new AppointmentResource($appointment->load(self::RELATIONS));
+    }
+
+    /**
+     * Cancel the visit (its fee is refunded): staff for any visit, patients for their own.
+     */
+    public function cancel(Request $request, Appointment $appointment): AppointmentResource
+    {
+        Gate::authorize('cancel', $appointment);
+
+        $appointment = $this->appointments->transition($appointment, AppointmentStatus::Cancelled, $request->user());
+
+        return new AppointmentResource($appointment->load(self::RELATIONS));
     }
 
     public function status(AppointmentStatusRequest $request, Appointment $appointment): AppointmentResource
     {
-        $appointment = $this->appointments->transition($appointment, $request->status(), $request->user());
+        $next = $request->status();
 
-        return new AppointmentResource($appointment->load(['patient', 'doctor:id,name', 'checkedInBy:id,name', 'latestPayment']));
+        // appointments.update moves a visit along, but checking someone in keeps its own rule
+        if ($next === AppointmentStatus::CheckedIn) {
+            Gate::authorize('checkIn', $appointment);
+        }
+
+        $appointment = $this->appointments->transition($appointment, $next, $request->user());
+
+        return new AppointmentResource($appointment->load(self::RELATIONS));
     }
 }

@@ -48,18 +48,31 @@
         <Column :header="t('common.actions')" headerClass="row-actions">
           <template #body="{ data }">
             <div class="row-actions">
+              <!-- Check-in and its undo: offered only where the API allows this viewer (doctors: any visit; others: their own) -->
               <Button
-                v-if="$can('appointments.check-in') && data.allowed_transitions.includes('checked_in')"
+                v-if="data.abilities.check_in"
                 icon="pi pi-check"
                 size="small"
                 :label="t('cards.checkIn')"
-                :disabled="!presence.online"
-                :title="presence.online ? undefined : t('presence.offlineBanner')"
+                :disabled="!data.is_mine && !presence.online"
+                :title="data.is_mine || presence.online ? undefined : t('presence.offlineBanner')"
                 :loading="busyId === data.id"
                 @click="checkIn(data)"
               />
               <Button
-                v-for="next in data.allowed_transitions.filter((s: AppointmentStatus) => s !== 'checked_in')"
+                v-if="data.abilities.undo_check_in"
+                icon="pi pi-undo"
+                size="small"
+                severity="secondary"
+                outlined
+                :label="t('cards.undoCheckIn')"
+                :disabled="!data.is_mine && !presence.online"
+                :title="data.is_mine || presence.online ? undefined : t('presence.offlineBanner')"
+                :loading="busyId === data.id"
+                @click="undoCheckIn(data)"
+              />
+              <Button
+                v-for="next in data.allowed_transitions.filter((s: AppointmentStatus) => s !== 'checked_in' && s !== 'scheduled')"
                 v-show="$can('appointments.update')"
                 :key="next"
                 size="small"
@@ -228,17 +241,25 @@ const day = computed<Date | null>({
 
 const busyId = ref<number | null>(null)
 
-async function checkIn(appointment: Appointment) {
+async function act(appointment: Appointment, request: (id: number) => Promise<Appointment>, done: string) {
   busyId.value = appointment.id
   try {
-    appointments.upsert(await appointmentsApi.checkIn(appointment.id))
-    notify.success(t('doctor.dashboard.checkedInToast', { name: appointment.patient?.full_name ?? '' }))
+    appointments.upsert(await request(appointment.id))
+    notify.success(done)
   } catch (err) {
     if (err instanceof ApiError && err.code === 'user_offline') await presence.refresh().catch(() => {})
     notify.error(err)
   } finally {
     busyId.value = null
   }
+}
+
+function checkIn(appointment: Appointment) {
+  return act(appointment, appointmentsApi.checkIn, t('doctor.dashboard.checkedInToast', { name: appointment.patient?.full_name ?? '' }))
+}
+
+function undoCheckIn(appointment: Appointment) {
+  return act(appointment, appointmentsApi.undoCheckIn, t('doctor.dashboard.checkInUndoneToast', { name: appointment.patient?.full_name ?? '' }))
 }
 
 async function setStatus(appointment: Appointment, status: AppointmentStatus) {

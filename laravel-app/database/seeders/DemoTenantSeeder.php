@@ -59,9 +59,12 @@ class DemoTenantSeeder extends Seeder
             $this->user($clinic, 'Dr. Alice Admin', 'admin@clinic.test', ['admin', 'doctor']),
             $this->user($clinic, 'Dr. Bob House', 'doctor@clinic.test', ['doctor']),
             $this->user($clinic, 'Rita Reception', 'reception@clinic.test', ['receptionist']),
+            // A patient with an account: sees and acts on their own visits only
+            $this->user($clinic, 'Paula Patient', 'patient@clinic.test', ['member']),
         ];
 
         $this->context->runAs($clinic, fn () => $this->seedClinic($clinicUsers[1]));
+        $this->context->runAs($clinic, fn () => $this->linkDemoPatient($clinicUsers[3]));
 
         $shop = $this->tenant('Acme Market', 'acme-market', TenantType::Marketplace, 'Europe/Athens');
         $this->user($shop, 'Mia Admin', 'admin@market.test', ['admin']);
@@ -184,6 +187,25 @@ class DemoTenantSeeder extends Seeder
                 'currency' => 'EUR',
             ]);
         }
+    }
+
+    /**
+     * Links the demo patient account to a record with a visit still waiting, once. Also runs on
+     * databases seeded before accounts could be linked.
+     */
+    private function linkDemoPatient(User $account): void
+    {
+        if (Patient::query()->withTrashed()->where('user_id', $account->id)->exists()) {
+            return;
+        }
+
+        $patient = Patient::query()
+            ->whereNull('user_id')
+            ->whereHas('appointments', fn ($q) => $q->where('status', AppointmentStatus::Scheduled))
+            ->orderBy('id')
+            ->first();
+
+        $patient?->forceFill(['user_id' => $account->id, 'email' => $account->email])->save();
     }
 
     private function seedShop(User $manager): void

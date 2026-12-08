@@ -30,10 +30,13 @@
           v-for="v in queue"
           :key="v.id"
           :visitor="v"
-          :checkInDisabled="!canCheckIn || !presence.online"
-          :checkInHint="canCheckIn ? t('presence.offlineBanner') : t('errors.forbidden')"
+          :canCheckIn="v.canCheckIn"
+          :canUndo="v.canUndo"
+          :checkInDisabled="!v.isMine && !presence.online"
+          :checkInHint="t('presence.offlineBanner')"
           :loading="checkingIn === v.id"
           @check-in="checkIn"
+          @undo-check-in="undoCheckIn"
           @details="showDetails"
         />
       </div>
@@ -73,6 +76,7 @@ const presence = usePresenceStore()
 
 const dashboard = ref<DoctorDashboard | null>(null)
 const checkingIn = ref<number | null>(null)
+/** Checking anyone in (doctors): the offline warning concerns only them */
 const canCheckIn = computed(() => access.can('appointments.check-in'))
 
 const ACTIVE_STATUSES: Appointment['status'][] = ['scheduled', 'checked_in', 'in_progress']
@@ -86,7 +90,10 @@ const queue = computed<Visitor[]>(() =>
       name: a.patient?.full_name ?? '—',
       time: fmt.time(a.scheduled_at),
       reason: snakeToCamel(a.reason),
-      status: a.status === 'scheduled' ? 'waiting' : 'checkedIn'
+      status: a.status === 'scheduled' ? 'waiting' : 'checkedIn',
+      canCheckIn: a.abilities.check_in,
+      canUndo: a.abilities.undo_check_in,
+      isMine: a.is_mine
     }))
 )
 
@@ -109,11 +116,11 @@ async function load() {
   }
 }
 
-async function checkIn(visitor: Visitor) {
+async function act(visitor: Visitor, request: (id: number) => Promise<unknown>, done: string) {
   checkingIn.value = visitor.id
   try {
-    await appointmentsApi.checkIn(visitor.id)
-    notify.success(t('doctor.dashboard.checkedInToast', { name: visitor.name }), t('cards.checkedIn'))
+    await request(visitor.id)
+    notify.success(done, visitor.name)
     await load()
   } catch (err) {
     // The server is the authority on presence: resync if it says we're offline
@@ -122,6 +129,14 @@ async function checkIn(visitor: Visitor) {
   } finally {
     checkingIn.value = null
   }
+}
+
+function checkIn(visitor: Visitor) {
+  return act(visitor, appointmentsApi.checkIn, t('doctor.dashboard.checkedInToast', { name: visitor.name }))
+}
+
+function undoCheckIn(visitor: Visitor) {
+  return act(visitor, appointmentsApi.undoCheckIn, t('doctor.dashboard.checkInUndoneToast', { name: visitor.name }))
 }
 
 function showDetails(visitor: Visitor) {

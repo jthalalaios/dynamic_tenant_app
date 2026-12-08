@@ -46,6 +46,11 @@ export interface Visitor {
   /** i18n key under `doctor.reasons` */
   reason: string
   status: VisitorStatus
+  /** From a real visit (dashboard): what the viewer may do with it, per the API */
+  canCheckIn?: boolean
+  canUndo?: boolean
+  /** The viewer is this visitor (their own visit: no need to be online) */
+  isMine?: boolean
 }
 
 export interface Product {

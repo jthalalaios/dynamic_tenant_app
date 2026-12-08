@@ -86,6 +86,19 @@ class Appointment extends Model implements Payable
     }
 
     /**
+     * The visit belongs to $user: its patient record is linked to that account. Uses the loaded
+     * patient when there is one (lists eager load it), else reads the single column it needs.
+     */
+    public function isOwnedBy(User $user): bool
+    {
+        $ownerId = $this->relationLoaded('patient')
+            ? $this->patient?->user_id
+            : Patient::query()->withoutGlobalScopes()->whereKey($this->patient_id)->value('user_id');
+
+        return $ownerId !== null && (int) $ownerId === (int) $user->getKey();
+    }
+
+    /**
      * @return BelongsTo<Patient, $this>
      */
     public function patient(): BelongsTo

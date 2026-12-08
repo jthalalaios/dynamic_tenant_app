@@ -2,7 +2,7 @@
 
 One **Laravel 13** API and one **Vue 3** single-page app that serve two branded products from the same codebase:
 
-- **Clinic** (`doctor` theme): patients, appointments, check-in with staff presence, reports.
+- **Clinic** (`doctor` theme): patients, appointments, check-in (doctors for everyone while on duty, patients for their own visits), reports.
 - **Shop** (`marketplace` theme): products, stock, orders, sales insights.
 
 Both share authentication, role-based access control, team administration, a real-time chat (Laravel Reverb) and branded, bilingual (English / Greek) emails. Everything runs with one `docker compose up`.
@@ -39,9 +39,9 @@ Both share authentication, role-based access control, team administration, a rea
 ## Highlights
 
 - **Two products, one codebase.** The tenant type (`doctor` / `marketplace`) picks the menu, the features, the colours, and the email templates.
-- **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a chat-only **Member**; administrators promote them.
+- **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a **Member** (chat, plus their own visits in the clinic); administrators promote them.
 - **Everyone lands on Home.** After signing in, signing up or confirming the email, users land on the home page with their full menu (Home first, then every page their roles open); its main button opens the first of those pages and is named after it ("Open Dashboard", or "Open Chat" for a member).
-- **Fine-grained permissions.** 32 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
+- **Fine-grained permissions.** 33 permissions in 10 groups, roles editable from the UI, plus per-record policies (a patient acts on their own visits only). The API enforces them and tells the UI what each user may do with each row, so users only see actions they can take.
 - **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
 - **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub), and two queue workers share the jobs. Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
@@ -50,7 +50,7 @@ Both share authentication, role-based access control, team administration, a rea
 - **Multi-currency and card payments.** EUR base currency, per-user display currency with correct decimals per currency (JPY 0, KWD 3), hourly exchange rates, and a pluggable payment provider (Stripe by default) for orders and visit fees.
 - **Pictures for every member and product.** Uploads are validated before decoding, re-encoded to WebP at fixed sizes (metadata stripped), deduplicated per workspace and served by nginx with immutable caching. Limits live in one place (`.env`) and reach nginx, PHP and Laravel when the containers start.
 - **Predictable frontend state.** Every table is a Pinia store (rows, page, filters) with race-free requests, so a table comes back where you left it, and its page and filters live in the URL (shareable, survive reloads).
-- **Tested.** 206 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Tested.** 227 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -141,6 +141,7 @@ On first boot the database is migrated and seeded with demo data: the accounts b
 | Acme Clinic | `admin@clinic.test` | Administrator + Doctor |
 | Acme Clinic | `doctor@clinic.test` | Doctor |
 | Acme Clinic | `reception@clinic.test` | Receptionist |
+| Acme Clinic | `patient@clinic.test` | Member, linked to a patient record (sees and checks in their own visits) |
 | Acme Market | `admin@market.test` | Administrator |
 | Acme Market | `manager@market.test` | Store manager |
 | Acme Market | `sales@market.test` | Sales associate |
@@ -237,7 +238,7 @@ Docker passes the database, Redis (`REDIS_CLIENT=predis`, cache / queue / sessio
 ### Workspaces and sign-up
 
 - **One workspace per theme.** Each theme has a single workspace, configured by slug: *Acme Clinic* (clinic) and *Acme Market* (shop). If a workspace is missing, it's created on demand together with its system roles.
-- **Sign-up** asks for name, email, password and theme. The new user joins that theme's workspace as a **Member** (chat only), and the form says which workspace they're joining. An administrator then promotes them on the Team page.
+- **Sign-up** asks for name, email, password and theme. The new user joins that theme's workspace as a **Member** (chat; in the clinic also their own visits once staff link them to their patient record), and the form says which workspace they're joining. An administrator then promotes them on the Team page.
 - **Closed workspaces.** Sign-ups are refused while the workspace is deactivated.
 - **Data isolation.** Every model is scoped to its workspace by a global tenant scope, applied before route model binding, so records of another workspace are a 404.
 
@@ -257,7 +258,7 @@ All permissions are defined in `config/permissions.php` and synced to the databa
 | Group | Permissions |
 |---|---|
 | Common | `users.*`, `roles.*`, `chat.view`, `chat.mute`, `chat.manage` |
-| Clinic | `patients.*`, `appointments.*` (including `appointments.check-in` and `appointments.pay`), `presence.toggle`, `reports.view` |
+| Clinic | `patients.*`, `appointments.*` (including `appointments.check-in`: any visit, `appointments.self`: own visits, and `appointments.pay`), `presence.toggle`, `reports.view` |
 | Shop | `products.*`, `orders.view/create/update/pay`, `marketing.view` |
 
 System roles created for every workspace:
@@ -265,18 +266,33 @@ System roles created for every workspace:
 | Clinic | Shop | Access |
 |---|---|---|
 | Administrator | Administrator | Everything, including team and roles |
-| Doctor | Store manager | Day-to-day work, plus `chat.mute` |
-| Receptionist | Sales associate | Front-line work, chat |
-| Member | Member | Chat only (self-registered users) |
+| Doctor | Store manager | Day-to-day work, plus `chat.mute`; doctors check in anyone |
+| Receptionist | Sales associate | Front-line work, chat; receptionists book and reschedule, and check in only their own visits |
+| Member | Member | Chat (self-registered users); clinic members also check in, undo or cancel their own visits |
+
+On upgrade, a migration removes `appointments.check-in` from existing workspaces' system Receptionist roles, and `permissions:sync` grants them the new `appointments.self`.
 
 Administrators can create custom roles from a permission matrix. System roles can't be deleted or have their admin flag changed. The last active administrator can't be removed or demoted. Permissions are cached per user and invalidated per workspace the moment roles change.
 
 ### Clinic
 
-- **Dashboard:** today's numbers (scheduled, waiting, checked in, staff online) and the live visitor queue.
-- **Patients:** search, create, edit and soft-delete.
-- **Appointments:** booking, rescheduling and a status workflow (scheduled → checked in → in progress → completed, or cancelled / no-show), with the allowed transitions computed by the API.
-- **Check-in** requires the staff member to be **online**. Guests on the public page must sign in before checking in; they're sent back to the appointments page afterwards.
+- **Dashboard** (doctors and administrators: `appointments.check-in`): today's numbers (scheduled, waiting, checked in, staff online) and the live check-in queue, with check-in and undo on each card.
+- **Home page, by role.** Everything shown is real data from the API; the page has no sample patients or made-up numbers.
+  - Doctors and administrators see today's queue and live numbers (waiting, checked in, patients).
+  - Any other signed-in clinic account (receptionist, member) sees only their own upcoming visits.
+  - Guests see neither.
+- **Patients:** search, create, edit and soft-delete. Staff can link a record to a member account by its sign-in email (**Linked account**), at most one record per account. That account becomes the patient's self-service login.
+- **Appointments:** booking, rescheduling and a status workflow (scheduled → checked in → in progress → completed, or cancelled / no-show, and checked in → scheduled to undo a check-in), with the allowed transitions computed by the API.
+- **Check-in rules** (`AppointmentPolicy`, enforced by the API):
+
+  | Who | Check in / undo | Cancel |
+  |---|---|---|
+  | Doctor, Administrator (`appointments.check-in`) | Any visit, while **online** | Any visit |
+  | Receptionist | Only their own visits | Any visit (`appointments.update`) |
+  | Member (patient) | Only their own visits, no need to be online | Their own visits |
+
+  Every appointment the API returns carries `abilities` (`check_in`, `undo_check_in`, `cancel`) for the current user, combining their rights with the status workflow. The dashboard, the appointments table, My visits and the home page show only the buttons the user can actually use, so nobody sees a check-in option for someone else's visit unless they're a doctor. The generic status endpoint can't be used to bypass the rule either.
+- **My visits** (`/clinic/my-visits`): the patient's own upcoming and past visits, with check-in, undo and cancel (with confirmation). Staff notes are hidden from patients.
 - **Visit fees:** an optional fee and currency per appointment, collected by card. The fee is locked once paid or while a payment is pending.
 - **Presence:** an online/offline (on-duty) switch with a heartbeat; stale sessions are closed by the scheduler every 5 minutes, and a "who's online" team view.
 - **Reports:** appointment totals by status and by reason over a chosen period, plus fees collected (in EUR).
@@ -302,13 +318,20 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 **Rooms**
 
-| Room | Who can enter |
-|---|---|
-| **Global** (default) | Everyone in the workspace. It can't be deleted, and its audience can't be changed. |
-| Announcements | Everyone reads; only administrators can post (locked room) |
-| Admins | Administrators only |
-| Doctors / Store managers | That role, plus administrators |
-| Custom rooms | Everyone, admins only, or specific roles |
+| Room | Who can enter | History |
+|---|---|---|
+| **Global** (default) | Everyone in the workspace. It can't be deleted, and its audience can't be changed. | **None: live room** |
+| Announcements | Everyone reads; only administrators can post (locked room) | Kept |
+| Admins | Administrators only | Kept |
+| Doctors / Store managers | That role, plus administrators | Kept |
+| Custom rooms | Everyone, admins only, or specific roles | Kept |
+
+- **Live rooms** (`chat_rooms.keeps_history = false`; the Global room of each workspace):
+  - Messages are delivered over the websocket and never written to the database. There's no history to load, no unread marker to store, and no rows piling up in the busiest room.
+  - Clients keep what arrived during the session (up to 200 messages per room). The room shows a **Live** tag and says that messages aren't saved.
+  - Lock, mute and rate-limit rules apply as usual.
+  - For one day, only the author and room of each live message are kept in Redis (never the text), so moderators can still take a message off everyone's screen (`DELETE /chat/rooms/{room}/live-messages/{id}`, same hierarchy as for stored messages).
+  - Live message IDs are milliseconds × 1000 plus an atomic Redis counter: unique across API replicas, increasing over time, and safe as JavaScript numbers.
 
 - **Room management.** Users with `chat.manage` create and edit rooms. Administrators can set any audience; other room managers can only open rooms to everyone or to roles they hold.
 - **Access is enforced everywhere.** A room outside your audience is a 404 in the room list, the message history, the members list and by message ID. Its websocket channels refuse you too, so its messages never reach you.
@@ -317,8 +340,8 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 - Live delivery and typing indicators through presence channels.
 - **Members panel: who is here now.** It lists only the people who have the room open (the room's presence channel, cluster wide, updated live as they come and go): you first, then administrators, then by name. The search filters that online list instantly, without a request, and never pulls in the workspace's offline members (100k+ of them). Very busy rooms render the first 200 matches; typing a name narrows them.
-- Unread badges per room, and a total on the navigation link.
-- History loads as you scroll up, messages are grouped by author and day, and there's a "new messages" jump button.
+- Unread badges per room, and a total on the navigation link (live rooms count what arrived during the session).
+- In rooms that keep history, older messages load as you scroll up. Messages are grouped by author and day, and there's a "new messages" jump button.
 - Drafts are kept per room. Enter sends; Shift+Enter starts a new line.
 - If the websocket drops, the page catches up after reconnecting and refreshes every 10 seconds in the meantime.
 
@@ -374,7 +397,7 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 ### Frontend data layer
 
-Every server-paginated table (team, patients, appointments, products, orders) is backed by a **Pinia list store** (`src/stores/lists`), built by one factory, `defineListStore`:
+Every server-paginated table (team, patients, appointments, my visits, products, orders) is backed by a **Pinia list store** (`src/stores/lists`), built by one factory, `defineListStore`:
 
 - **State that survives navigation.** The store holds the rows, the page, the page size and the filters, so going back to a table shows it at once, where you left it; a page older than 15 seconds is refreshed underneath.
 - **Race-free requests.** A newer request aborts the one in flight (`AbortController`), so fast typing or paging can never show an older answer. Aborted requests never raise an error toast.
@@ -397,9 +420,9 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 | `/payments` | `{payment}` (status), `POST webhooks/{provider}` (provider-signed, no token) |
 | `/auth` | `login`, `register`, `forgot-password`, `reset-password`, `email/verify/{id}/{hash}`, `me`, `logout`, `profile`, `email/resend`, `profile/avatar` (`POST` multipart `image`, `DELETE`) |
 | `/admin` | `users`, `roles` (REST), `users/{user}/avatar` (`POST`, `DELETE`), `permissions` |
-| `/doctor` | `dashboard`, `patients`, `appointments` (+ `check-in`, `status`, `payments`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
+| `/doctor` | `dashboard`, `patients` (+ `account_email` link), `appointments` (+ `check-in`: `POST` check in, `DELETE` undo; `cancel`, `status`, `payments`), `my/appointments` (`?when=upcoming\|past`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
 | `/marketplace` | `dashboard`, `products` (+ `image`: `POST`, `DELETE`), `orders` (+ `status`, `payments`), `insights/top-products` |
-| `/chat` | `rooms` (+ `read`, `messages`), `messages/{id}`, `members`, `mutes` |
+| `/chat` | `rooms` (+ `read`, `messages`, `live-messages/{id}`), `messages/{id}`, `members`, `mutes` |
 | `POST /broadcasting/auth` | Websocket channel authorization (same token and workspace checks) |
 
 ---
@@ -421,6 +444,7 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 ├── laravel-app/
 │   ├── app/
 │   │   ├── Authorization/       # roles, permission registry, cache, sync
+│   │   ├── Policies/            # per-record rules (AppointmentPolicy: who may check in / undo / cancel a visit)
 │   │   ├── Tenancy/             # tenant scope/context, themes, workspaces
 │   │   ├── Media/               # uploads: ImageProcessor (GD → WebP), MediaLibrary, MediaPruner, demo pictures
 │   │   ├── Services/            # Auth, Admin, Doctor, Marketplace, Chat
@@ -439,7 +463,7 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
     └── src/
         ├── api/           # typed HTTP client + endpoints (abortable list requests)
         ├── stores/        # auth, user, access, preferences, theme, presence, chat, currency, uploads, roles
-        │   └── lists/     # defineListStore + users, patients, appointments, products, orders
+        │   └── lists/     # defineListStore + users, patients, appointments, my visits, products, orders
         ├── composables/   # useListTable (DataTable + URL), forms, notifications, payments
         ├── services/      # theme, realtime (Echo)
         ├── themes/doctor|marketplace/   # theme-specific pages
@@ -470,6 +494,14 @@ End to end through nginx (warm, dev container without config caching), any Team 
 
 - **Queries** read only the columns the resources render, ordered by `(name, id)` so pages never overlap when names repeat.
 - **Pagination**: offset pages with totals for the team table (deferred join, so the last page costs about the same as the first; the total is cached in Redis per workspace and filter and invalidated when members are added, removed or renamed, or roles change), cursor pages (`meta.next_cursor`, no `COUNT`) for the chat member directory API (`/chat/members`). The chat page itself lists only who is online, from the presence channel, so opening a room costs no directory query.
+- **Clinic** (`2026_12_08_200100_add_clinic_scaling_indexes`, built `CONCURRENTLY` on PostgreSQL):
+  - The patient list reads `(tenant_id, last_name, first_name, id)` in order. Its "contains" search over name, email and phone uses `pg_trgm` GIN indexes.
+  - The appointment status filter uses `(tenant_id, status, scheduled_at)`.
+  - A patient's own visits (`my/appointments`) and the patient filter use `(patient_id, scheduled_at)`.
+  - `doctor_id` and `checked_in_by` are indexed, so deleting a user doesn't scan every appointment.
+  - Lists sort with `id` as a tie-breaker, so pages never overlap.
+  - The dashboard's patient total is cached in Redis per clinic and cleared when patients are added, deleted or restored.
+  - Ownership checks read the already-loaded patient, so per-row `abilities` cost no extra queries.
 - **Redis** holds every piece of shared state, so any number of API and Reverb processes can run side by side.
 - **Seed test users**: `docker compose exec -u www-data laravel-app php artisan users:bulk-seed 100000` puts 100,000 members in **each** workspace (`--theme=doctor` for one), each with a picture from a pool of `--avatars=120` generated ones (`0` = no pictures). Idempotent: reruns top up to N and re-use the stored pictures; refuses production without `--force`. Planner statistics are refreshed right after the insert, so the set-based role and picture assignments stay linear. Every seeded member's password is `password`.
 
@@ -478,7 +510,7 @@ End to end through nginx (warm, dev container without config caching), any Team 
 ## Development
 
 ```bash
-# Backend tests (in-memory SQLite, never touches the real database): 206 tests
+# Backend tests (in-memory SQLite, never touches the real database): 227 tests
 docker compose exec -u www-data laravel-app php artisan test
 
 # Dependency audits

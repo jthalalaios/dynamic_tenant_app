@@ -20,7 +20,7 @@ class MessageController extends Controller
     public function __construct(private readonly ChatService $chat) {}
 
     /**
-     * History, oldest first. `?before={id}` pages backwards; meta.has_more says whether older messages exist.
+     * History, oldest first (always empty for a live room, which stores nothing). `?before={id}` pages backwards; meta.has_more says whether older messages exist.
      */
     public function index(Request $request, ChatRoom $room): AnonymousResourceCollection
     {
@@ -45,6 +45,16 @@ class MessageController extends Controller
     public function destroy(Request $request, ChatMessage $message): Response
     {
         $this->chat->deleteMessage($message, $request->user());
+
+        return response()->noContent();
+    }
+
+    /**
+     * Take a live room's message off everyone's screen (nothing is stored to delete).
+     */
+    public function destroyLive(Request $request, ChatRoom $room, int $id): Response
+    {
+        $this->chat->deleteLiveMessage($room, $id, $request->user());
 
         return response()->noContent();
     }

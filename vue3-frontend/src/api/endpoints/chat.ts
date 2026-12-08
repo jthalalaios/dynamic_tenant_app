@@ -46,6 +46,8 @@ export const chatApi = {
   send: (roomId: number, body: string) =>
     http.post<Resource<ChatMessage>>(`/chat/rooms/${roomId}/messages`, { body }).then((r) => r.data),
   deleteMessage: (id: number) => http.delete(`/chat/messages/${id}`),
+  /** Live rooms store nothing: their messages are addressed by room and id */
+  deleteLiveMessage: (roomId: number, id: number) => http.delete(`/chat/rooms/${roomId}/live-messages/${id}`),
 
   mutes: () => http.get<{ data: ChatMute[] }>('/chat/mutes').then((r) => r.data),
   mute: (payload: ChatMutePayload) => http.post<Resource<ChatMute>>('/chat/mutes', payload).then((r) => r.data),

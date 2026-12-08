@@ -36,6 +36,8 @@ beforeEach(function () {
     $this->announcements = $room('announcements');
     $this->adminsRoom = $room('admins');
     $this->doctorsRoom = $room('doctors');
+    // Global is live (stores nothing): history, unread counts and stored deletes are tested here
+    $this->lounge = ChatRoom::query()->withoutGlobalScopes()->create(['tenant_id' => $this->clinic->id, 'name' => 'Lounge', 'slug' => 'lounge']);
 });
 
 function postMessage($test, $user, ChatRoom $room, string $body = 'Hello')
@@ -82,9 +84,9 @@ it('provisions a Global room for everyone plus admin and role rooms', function (
 });
 
 it('shows each member only the rooms of their audience', function () {
-    expect(roomSlugs($this, $this->admin))->toEqualCanonicalizing(['general', 'announcements', 'admins', 'doctors'])
-        ->and(roomSlugs($this, $this->moderator))->toEqualCanonicalizing(['general', 'announcements', 'doctors'])
-        ->and(roomSlugs($this, $this->member))->toEqualCanonicalizing(['general', 'announcements']);
+    expect(roomSlugs($this, $this->admin))->toEqualCanonicalizing(['general', 'announcements', 'admins', 'doctors', 'lounge'])
+        ->and(roomSlugs($this, $this->moderator))->toEqualCanonicalizing(['general', 'announcements', 'doctors', 'lounge'])
+        ->and(roomSlugs($this, $this->member))->toEqualCanonicalizing(['general', 'announcements', 'lounge']);
 });
 
 it('hides restricted rooms everywhere, not just in the list', function () {
@@ -231,9 +233,9 @@ it('applies the same hierarchy to lifting mutes', function () {
 });
 
 it('applies the moderation hierarchy to deleting messages', function () {
-    $mine = postMessage($this, $this->member, $this->general)->json('data.id');
-    $moderators = postMessage($this, $this->moderator, $this->general)->json('data.id');
-    $admins = postMessage($this, $this->admin, $this->general)->json('data.id');
+    $mine = postMessage($this, $this->member, $this->lounge)->json('data.id');
+    $moderators = postMessage($this, $this->moderator, $this->lounge)->json('data.id');
+    $admins = postMessage($this, $this->admin, $this->lounge)->json('data.id');
 
     // Members delete only their own messages
     $this->actingAsUser($this->member)->deleteJson("/api/v1/chat/messages/{$moderators}")->assertForbidden();
@@ -248,7 +250,7 @@ it('applies the moderation hierarchy to deleting messages', function () {
     Event::assertDispatched(ChatMessageDeleted::class, 2);
     expect(ChatMessage::withTrashed()->withoutGlobalScopes()->find($moderators)->deleted_by)->toBe($this->admin->id);
 
-    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->general->id}/messages")
+    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->lounge->id}/messages")
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $admins);
 });
@@ -338,34 +340,109 @@ describe('room management', function () {
 });
 
 it('tracks unread messages per member', function () {
-    postMessage($this, $this->moderator, $this->general, 'One');
-    $last = postMessage($this, $this->moderator, $this->general, 'Two')->json('data.id');
+    $lounge = fn ($user) => collect($this->actingAsUser($user)->getJson('/api/v1/chat/rooms')->assertOk()->json('data'))->firstWhere('slug', 'lounge');
 
-    $this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')
-        ->assertJsonPath('data.0.unread_count', 2)
-        ->assertJsonPath('data.0.last_message.body', 'Two');
+    postMessage($this, $this->moderator, $this->lounge, 'One');
+    $last = postMessage($this, $this->moderator, $this->lounge, 'Two')->json('data.id');
 
-    // The author's own messages never count as unread
-    $this->actingAsUser($this->moderator)->getJson('/api/v1/chat/rooms')->assertJsonPath('data.0.unread_count', 0);
+    expect($lounge($this->member))->unread_count->toBe(2)
+        ->and($lounge($this->member)['last_message']['body'])->toBe('Two')
+        // The author's own messages never count as unread
+        ->and($lounge($this->moderator)['unread_count'])->toBe(0);
 
-    $this->actingAsUser($this->member)->postJson("/api/v1/chat/rooms/{$this->general->id}/read", ['message_id' => $last])->assertNoContent();
-    $this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')->assertJsonPath('data.0.unread_count', 0);
+    $this->actingAsUser($this->member)->postJson("/api/v1/chat/rooms/{$this->lounge->id}/read", ['message_id' => $last])->assertNoContent();
+    expect($lounge($this->member)['unread_count'])->toBe(0);
 
     // The marker never moves backwards
-    $this->actingAsUser($this->member)->postJson("/api/v1/chat/rooms/{$this->general->id}/read", ['message_id' => 1])->assertNoContent();
-    $this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')->assertJsonPath('data.0.unread_count', 0);
+    $this->actingAsUser($this->member)->postJson("/api/v1/chat/rooms/{$this->lounge->id}/read", ['message_id' => 1])->assertNoContent();
+    expect($lounge($this->member)['unread_count'])->toBe(0);
 });
 
 it('pages history backwards, oldest first', function () {
-    $ids = collect(range(1, 5))->map(fn ($i) => postMessage($this, $this->member, $this->general, "m{$i}")->json('data.id'));
+    $ids = collect(range(1, 5))->map(fn ($i) => postMessage($this, $this->member, $this->lounge, "m{$i}")->json('data.id'));
 
-    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->general->id}/messages?limit=2")
+    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->lounge->id}/messages?limit=2")
         ->assertJsonPath('data.*.body', ['m4', 'm5'])
         ->assertJsonPath('meta.has_more', true);
 
-    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->general->id}/messages?limit=2&before={$ids[1]}")
+    $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->lounge->id}/messages?limit=2&before={$ids[1]}")
         ->assertJsonPath('data.*.body', ['m1'])
         ->assertJsonPath('meta.has_more', false);
+});
+
+describe('live Global room (no history)', function () {
+    it('is the only default room that keeps no history', function () {
+        $rooms = collect($this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')->json('data'))->keyBy('slug');
+
+        expect($rooms['general']['keeps_history'])->toBeFalse()
+            ->and($rooms['announcements']['keeps_history'])->toBeTrue()
+            ->and($rooms['lounge']['keeps_history'])->toBeTrue();
+    });
+
+    it('delivers messages live and stores none of them', function () {
+        $first = postMessage($this, $this->member, $this->general, 'Hi all')->assertCreated()->assertJsonPath('data.body', 'Hi all')->json('data.id');
+        $second = postMessage($this, $this->moderator, $this->general, 'Hello')->assertCreated()->json('data.id');
+
+        Event::assertDispatched(ChatMessageSent::class, fn (ChatMessageSent $e) => $e->payload['id'] === $first
+            && $e->broadcastOn()[0]->name === "private-chat.feed.{$this->general->id}");
+
+        // Ordered like stored messages, and safe as JavaScript numbers
+        expect($second)->toBeGreaterThan($first)->toBeLessThan(2 ** 53)
+            ->and(ChatMessage::withTrashed()->withoutGlobalScopes()->count())->toBe(0);
+
+        $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->general->id}/messages")
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.has_more', false);
+
+        $rooms = collect($this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')->json('data'))->keyBy('slug');
+        expect($rooms['general']['unread_count'])->toBe(0)
+            ->and($rooms['general']['last_message'])->toBeNull();
+
+        $this->actingAsUser($this->member)->postJson("/api/v1/chat/rooms/{$this->general->id}/read", ['message_id' => $second])->assertNoContent();
+        $this->assertDatabaseCount('chat_room_reads', 0);
+    });
+
+    it('keeps the lock and mute rules', function () {
+        $this->general->update(['is_locked' => true]);
+        postMessage($this, $this->member, $this->general)->assertForbidden()->assertJsonPath('code', 'chat_room_locked');
+        postMessage($this, $this->admin, $this->general)->assertCreated();
+
+        $this->general->update(['is_locked' => false]);
+        mute($this, $this->moderator, $this->member)->assertCreated();
+        postMessage($this, $this->member, $this->general)->assertForbidden()->assertJsonPath('code', 'chat_muted');
+    });
+
+    it('applies the moderation hierarchy to taking live messages down', function () {
+        $mine = postMessage($this, $this->member, $this->general)->json('data.id');
+        $moderators = postMessage($this, $this->moderator, $this->general)->json('data.id');
+        $admins = postMessage($this, $this->admin, $this->general)->json('data.id');
+        $delete = fn ($user, $id, $room = null) => $this->actingAsUser($user)->deleteJson('/api/v1/chat/rooms/'.($room ?? $this->general)->id."/live-messages/{$id}");
+
+        $delete($this->member, $moderators)->assertForbidden();
+        $delete($this->member, $mine)->assertNoContent();
+        $delete($this->member, $mine)->assertNotFound(); // already gone
+        $delete($this->moderator, $admins)->assertForbidden();
+        $delete($this->admin, $moderators)->assertNoContent();
+
+        // Unknown ids, and ids of another room, are not found
+        $delete($this->admin, 123)->assertNotFound();
+        $delete($this->admin, $admins, $this->lounge)->assertNotFound();
+
+        Event::assertDispatched(ChatMessageDeleted::class, fn (ChatMessageDeleted $e) => $e->payload['id'] === $moderators
+            && $e->payload['deleted_by'] === $this->admin->id
+            && $e->broadcastOn()[0]->name === "private-chat.feed.{$this->general->id}");
+        Event::assertDispatched(ChatMessageDeleted::class, 2);
+    });
+
+    it('never lets anyone outside the room take its messages down', function () {
+        $this->doctorsRoom->update(['keeps_history' => false]);
+        $live = postMessage($this, $this->moderator, $this->doctorsRoom)->json('data.id');
+
+        // The member cannot enter the Doctors room: 404, as for any room they cannot see
+        $this->actingAsUser($this->member)->deleteJson("/api/v1/chat/rooms/{$this->doctorsRoom->id}/live-messages/{$live}")->assertNotFound();
+        $this->actingAsUser($this->admin)->deleteJson("/api/v1/chat/rooms/{$this->doctorsRoom->id}/live-messages/{$live}")->assertNoContent();
+    });
 });
 
 it('keeps rooms, messages and mutes inside their workspace', function () {
