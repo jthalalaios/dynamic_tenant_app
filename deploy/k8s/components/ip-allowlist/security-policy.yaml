@@ -1,0 +1,24 @@
+# Attached to the app's HTTPRoute, not the whole Gateway: routes added by cert-manager (ACME
+# HTTP-01 challenges) and the HTTP→HTTPS redirect stay reachable, so certificates still renew.
+# Probes go to the pods directly and are not affected.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: workspace-allowlist
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: workspace
+  authorization:
+    # Anything not explicitly allowed is refused
+    defaultAction: Deny
+    rules:
+      - name: allowed-clients
+        action: Allow
+        principal:
+          # Loopback = `kubectl port-forward` (it connects from inside the Envoy pod).
+          # Overlays replace this list; keep the loopback entries if you use port-forward
+          clientCIDRs:
+            - 127.0.0.1/32
+            - ::1/128

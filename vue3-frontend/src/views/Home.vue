@@ -13,11 +13,14 @@ import ProductCard from '../themes/marketplace/ProductCard.vue'
 import { getSampleVisitors } from '../themes/doctor/visitors'
 import { getSampleProducts } from '../themes/marketplace/products'
 import { getDomainForTheme } from '../config/appDomains'
-import { useAuthStore, useThemeStore } from '../stores'
+import { useAccessStore, useAuthStore, useThemeStore, useUserStore } from '../stores'
+import { workspaceLinkFor } from '../config/navigation'
 import type { Product, Visitor } from '../types/app'
 
 const router = useRouter()
 const auth = useAuthStore()
+const user = useUserStore()
+const access = useAccessStore()
 const themeStore = useThemeStore()
 const toast = useToast()
 const { t } = useI18n()
@@ -85,7 +88,21 @@ function addToCart(product: Product) {
   toast.add({ severity: 'success', summary: t('cards.addToCart'), detail: t('cards.addedToCart', { name: product.name }), life: 3000 })
 }
 
-function goDashboard() { router.push(domain.value.dashboardRoute) }
+/**
+ * The hero's main button. Guests: the theme's dashboard (the guard asks them to sign in first).
+ * Signed in: the first page their roles open, named after it, so a chat-only member is offered
+ * "Open Chat" instead of a dashboard that would answer "Forbidden"
+ */
+const cta = computed(() => {
+  const link = signedIn.value && user.tenantType && !user.mustVerifyEmail ? workspaceLinkFor(user.tenantType, access.can) : null
+  return link
+    ? { label: t('home.openPage', { page: t(link.label) }), icon: link.icon, to: link.to }
+    : { label: content.value.ctaLabel, icon: domain.value.ctaIcon, to: domain.value.dashboardRoute }
+})
+
+function goDashboard() {
+  void router.push(cta.value.to)
+}
 </script>
 
 <template>
@@ -97,7 +114,7 @@ function goDashboard() { router.push(domain.value.dashboardRoute) }
           <h1 class="hero__title">{{ content.heroTitle }}</h1>
           <p class="hero__sub">{{ content.heroSubtitle }}</p>
           <div class="hero__cta">
-            <Button :label="content.ctaLabel" :icon="domain.ctaIcon" size="large" @click="goDashboard" />
+            <Button :label="cta.label" :icon="cta.icon" size="large" @click="goDashboard" />
           </div>
         </div>
         <div class="hero__right">

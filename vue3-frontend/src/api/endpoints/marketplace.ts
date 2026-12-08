@@ -1,8 +1,8 @@
-import { http, resource } from '../http'
-import type { Paginated, ListParams, Resource } from '../../types/api'
+import { http, resource, upload, type ListFetcher, type UploadOptions } from '../http'
+import type { Paginated, Resource } from '../../types/api'
 import type { MarketplaceDashboard, Order, OrderStatus, Payment, StoreProduct, TopProduct } from '../../types/models'
 
-export type ProductPayload = Partial<Omit<StoreProduct, 'id' | 'created_at'>>
+export type ProductPayload = Partial<Omit<StoreProduct, 'id' | 'created_at' | 'image'>>
 
 export interface OrderPayload {
   customer_name: string
@@ -12,10 +12,19 @@ export interface OrderPayload {
   items: { product_id: number; quantity: number }[]
 }
 
-export const productsApi = resource<StoreProduct, ProductPayload>('/marketplace/products')
+export const productsApi = {
+  ...resource<StoreProduct, ProductPayload>('/marketplace/products'),
+  /** The product's picture (needs products.update) */
+  uploadImage: (id: number, file: Blob, options?: UploadOptions) =>
+    upload<Resource<StoreProduct>>(`/marketplace/products/${id}/image`, 'image', file, options).then((r) => r.data),
+  removeImage: (id: number) => http.delete<Resource<StoreProduct>>(`/marketplace/products/${id}/image`).then((r) => r.data)
+}
+
+const listOrders: ListFetcher<Order> = (params, options) =>
+  http.get<Paginated<Order>>('/marketplace/orders', params, { signal: options?.signal })
 
 export const ordersApi = {
-  list: (params?: ListParams) => http.get<Paginated<Order>>('/marketplace/orders', params),
+  list: listOrders,
   show: (id: number) => http.get<Resource<Order>>(`/marketplace/orders/${id}`).then((r) => r.data),
   create: (payload: OrderPayload) => http.post<Resource<Order>>('/marketplace/orders', payload).then((r) => r.data),
   setStatus: (id: number, status: OrderStatus) =>

@@ -19,6 +19,9 @@ laravel-app/storage/logs/*
 laravel-app/storage/framework/cache/*
 laravel-app/storage/framework/sessions/*
 laravel-app/storage/framework/views/*
+# Uploaded media (and the demo images) live on the volume / object storage, never in an image
+laravel-app/storage/app/public/*
+laravel-app/storage/app/private/*
 laravel-app/storage/framework/testing/*
 laravel-app/bootstrap/cache/*.php
 laravel-app/tests

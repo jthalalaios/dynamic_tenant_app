@@ -1,0 +1,18 @@
+# Client IP allow-list at the edge: only listed addresses reach the app (API, websocket, SPA);
+# everyone else gets 403 from Envoy before any pod sees the request.
+#
+# The list lives in each overlay, as a patch of the SecurityPolicy "workspace-allowlist":
+#   patches:
+#     - target: { kind: SecurityPolicy, name: workspace-allowlist }
+#       patch: |-
+#         - op: replace
+#           path: /spec/authorization/rules/0/principal/clientCIDRs
+#           value: ["127.0.0.1/32", "::1/128", "203.0.113.10/32"]
+#
+# Requires the envoy-gateway component (its ClientTrafficPolicy decides which address is "the
+# client": see numTrustedHops there). Remove this component to open the app to everyone.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - security-policy.yaml

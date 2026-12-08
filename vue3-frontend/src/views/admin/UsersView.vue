@@ -11,31 +11,22 @@
         <div class="table-toolbar__filters">
           <IconField>
             <InputIcon class="pi pi-search" />
-            <InputText v-model="list.filters.search" :placeholder="t('admin.users.search')" @input="debouncedSearch" />
+            <InputText v-model="users.filters.search" :placeholder="t('admin.users.search')" :aria-label="t('admin.users.search')" maxlength="100" @input="table.applyDebounced" />
           </IconField>
-          <Select v-model="list.filters.role_id" :options="roles" optionLabel="name" optionValue="id" showClear :placeholder="t('admin.users.anyRole')" @change="list.search()" />
+          <Select v-model="users.filters.role_id" :options="roles.items" optionLabel="name" optionValue="id" showClear :placeholder="t('admin.users.anyRole')" @change="table.apply" />
         </div>
       </div>
 
-      <DataTable
-        lazy
-        paginator
-        :value="list.items.value"
-        :totalRecords="list.total.value"
-        :rows="list.rows.value"
-        :first="(list.page.value - 1) * list.rows.value"
-        :loading="list.loading.value"
-        :rowsPerPageOptions="[15, 30, 50]"
-        dataKey="id"
-        stripedRows
-        @page="list.onPage"
-      >
+      <DataTable v-bind="table.bindings.value" stripedRows @page="table.onPage">
         <template #empty>{{ t('common.noResults') }}</template>
         <Column :header="t('auth.name')">
           <template #body="{ data }">
             <div class="user-cell">
-              <strong>{{ data.name }}</strong>
-              <span class="muted">{{ data.email }}</span>
+              <UserAvatar :user="data" size="md" />
+              <div class="user-cell__text">
+                <strong>{{ data.name }}</strong>
+                <span class="muted">{{ data.email }}</span>
+              </div>
             </div>
           </template>
         </Column>
@@ -76,6 +67,21 @@
 
     <Dialog v-model:visible="dialogOpen" modal :header="editing ? t('admin.users.edit') : t('admin.users.new')" :style="{ width: 'min(640px, 95vw)' }">
       <form id="user-form" class="dialog-form" @submit.prevent="save" novalidate>
+        <div class="field field--full">
+          <label>{{ t('admin.users.picture') }}</label>
+          <!-- Existing member: stored at once. New member: held until the member exists -->
+          <ImageUploader
+            v-if="$can('users.update')"
+            :key="editing?.id ?? 'new'"
+            :current="editing?.avatar ?? null"
+            collection="avatar"
+            previewVariant="md"
+            :upload="editing ? uploadAvatar : undefined"
+            :remove="editing ? removeAvatar : undefined"
+            v-model:pending="pendingAvatar"
+          />
+          <small v-else class="muted">{{ t('admin.users.pictureNeedsUpdate') }}</small>
+        </div>
         <div class="field">
           <label for="u_name">{{ t('auth.name') }}</label>
           <InputText id="u_name" v-model="form.name" :invalid="!!errors.first('name')" fluid />
@@ -93,7 +99,7 @@
         </div>
         <div class="field field--full">
           <label for="u_roles">{{ t('nav.roles') }}</label>
-          <MultiSelect inputId="u_roles" v-model="form.role_ids" :options="roles" optionLabel="name" optionValue="id" display="chip" :invalid="!!roleError" fluid />
+          <MultiSelect inputId="u_roles" v-model="form.role_ids" :options="roles.items" optionLabel="name" optionValue="id" display="chip" :invalid="!!roleError" fluid />
           <small v-if="roleError" class="field-error">{{ roleError }}</small>
           <small class="muted">{{ t('admin.users.rolesHint') }}</small>
         </div>
@@ -111,7 +117,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirm } from 'primevue/useconfirm'
 import Button from 'primevue/button'
@@ -128,13 +134,15 @@ import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
-import { rolesApi, usersApi } from '../../api'
-import { useAuthStore, useUserStore } from '../../stores'
-import { usePaginatedList } from '../../composables/usePaginatedList'
+import ImageUploader from '../../components/shared/ImageUploader.vue'
+import UserAvatar from '../../components/shared/UserAvatar.vue'
+import { ApiError, usersApi, type UploadOptions } from '../../api'
+import { useAuthStore, useRolesStore, useUserStore, useUsersStore } from '../../stores'
+import { useListTable } from '../../composables/useListTable'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import { useFormatters } from '../../composables/useFormatters'
-import type { Role, TeamMember } from '../../types/models'
+import type { TeamMember } from '../../types/models'
 
 const { t } = useI18n()
 const confirm = useConfirm()
@@ -143,28 +151,45 @@ const errors = useFormErrors()
 const fmt = useFormatters()
 const auth = useAuthStore()
 const user = useUserStore()
-const list = usePaginatedList(usersApi.list, { search: '', role_id: null as number | null })
-const roles = ref<Role[]>([])
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function debouncedSearch() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void list.search(), 300)
-}
-onUnmounted(() => clearTimeout(searchTimer))
+const users = useUsersStore()
+const roles = useRolesStore()
+const table = useListTable(users)
 
 const dialogOpen = ref(false)
 const saving = ref(false)
 const editing = ref<TeamMember | null>(null)
 const emptyForm = () => ({ name: '', email: '', password: '', role_ids: [] as number[], is_active: true })
 const form = reactive(emptyForm())
+/** Picture chosen for a member who does not exist yet: uploaded right after creating them */
+const pendingAvatar = ref<File | null>(null)
 const roleError = computed(() => errors.first('role_ids') ?? Object.entries(errors.errors.value).find(([k]) => k.startsWith('role_ids.'))?.[1]?.[0])
 
 function openCreate() {
   editing.value = null
+  pendingAvatar.value = null
   errors.clear()
   Object.assign(form, emptyForm())
   dialogOpen.value = true
+}
+
+/** Show a member's new state in the open dialog and in the table, without reloading the page */
+async function applyMember(member: TeamMember) {
+  if (editing.value?.id === member.id) editing.value = member
+  users.upsert(member)
+  // Your own picture is also in the navbar
+  if (member.id === user.user?.id) await auth.refreshSession()
+}
+
+async function uploadAvatar(file: File, options: UploadOptions) {
+  if (!editing.value) return
+  await applyMember(await usersApi.uploadAvatar(editing.value.id, file, options))
+  notify.success(t('uploads.saved'))
+}
+
+async function removeAvatar() {
+  if (!editing.value) return
+  await applyMember(await usersApi.removeAvatar(editing.value.id))
+  notify.success(t('uploads.removed'))
 }
 
 function openEdit(member: TeamMember) {
@@ -185,7 +210,7 @@ async function save() {
   errors.clear()
   try {
     if (editing.value) {
-      await usersApi.update(editing.value.id, {
+      await users.update(editing.value.id, {
         name: form.name,
         email: form.email,
         password: form.password || null,
@@ -195,11 +220,20 @@ async function save() {
       // Editing yourself may change your own permissions
       if (editing.value.id === user.user?.id) await auth.refreshSession()
     } else {
-      await usersApi.create({ name: form.name, email: form.email, password: form.password, role_ids: form.role_ids })
+      const created = await users.create({ name: form.name, email: form.email, password: form.password, role_ids: form.role_ids })
+      if (pendingAvatar.value) {
+        // The member exists either way; a failed picture is reported, not fatal
+        try {
+          users.upsert(await usersApi.uploadAvatar(created.id, pendingAvatar.value))
+        } catch (err) {
+          const apiError = ApiError.from(err)
+          notify.warn(t('uploads.savedWithoutPicture', { reason: apiError.firstError('image') ?? apiError.message }))
+        }
+        pendingAvatar.value = null
+      }
     }
     notify.success(t('common.saved'))
     dialogOpen.value = false
-    await list.load()
   } catch (err) {
     if (!errors.capture(err)) notify.error(err)
   } finally {
@@ -216,9 +250,8 @@ function confirmDelete(member: TeamMember) {
     acceptProps: { label: t('common.delete'), severity: 'danger' },
     accept: async () => {
       try {
-        await usersApi.remove(member.id)
+        await users.remove(member.id)
         notify.success(t('common.deleted'))
-        await list.load()
       } catch (err) {
         notify.error(err)
       }
@@ -226,19 +259,21 @@ function confirmDelete(member: TeamMember) {
   })
 }
 
-onMounted(async () => {
-  await list.load()
-  try {
-    roles.value = await rolesApi.all()
-  } catch (err) {
-    notify.error(err)
-  }
+onMounted(() => {
+  void table.load()
+  roles.ensure().catch((err: unknown) => notify.error(err))
 })
 </script>
 
 <style scoped>
 .user-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+.user-cell__text {
   display: grid;
+  min-width: 0;
 }
 .tag-list {
   display: flex;

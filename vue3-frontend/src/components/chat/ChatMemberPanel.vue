@@ -13,20 +13,29 @@
           type="search"
           size="small"
           maxlength="100"
-          :placeholder="t('chat.searchMembers')"
-          :aria-label="t('chat.searchMembers')"
+          :placeholder="t('chat.searchOnline')"
+          :aria-label="t('chat.searchOnline')"
+          :disabled="!presenceKnown"
           fluid
-          @input="onSearch"
         />
       </IconField>
     </div>
 
-    <div ref="scroller" class="members__scroll">
-      <section v-for="group in groups" :key="group.key" class="members__group">
-        <h3>{{ group.label }}<template v-if="group.count !== null"> — {{ group.count }}</template></h3>
+    <div class="members__scroll">
+      <!-- Who is online comes from the room's presence channel: unknown until the socket is up -->
+      <p v-if="!presenceKnown" class="muted small members__empty">
+        <i class="pi pi-spin pi-spinner" aria-hidden="true"></i> {{ t('chat.presenceConnecting') }}
+      </p>
+
+      <section v-else class="members__group" aria-live="polite">
+        <h3>
+          {{ t('chat.online') }} —
+          <template v-if="term">{{ t('chat.matchCount', { shown: matches.length, total: online.length }) }}</template>
+          <template v-else>{{ online.length }}</template>
+        </h3>
         <ul>
-          <li v-for="member in group.members" :key="member.id" :class="['member', { 'member--away': group.key === 'offline' }]">
-            <ChatAvatar :member="member" size="sm" :online="presenceKnown ? group.key === 'online' : undefined" />
+          <li v-for="member in visible" :key="member.id" class="member">
+            <ChatAvatar :member="member" size="sm" :online="true" />
             <span class="member__name">
               {{ member.name }}
               <small v-if="member.id === me" class="muted">({{ t('chat.you') }})</small>
@@ -51,22 +60,11 @@
             />
           </li>
         </ul>
+        <p v-if="term && !matches.length" class="muted small members__empty">{{ t('chat.noOnlineMatch') }}</p>
+        <p v-if="matches.length > visible.length" class="muted small members__empty">
+          {{ t('chat.moreOnline', { count: matches.length - visible.length }) }}
+        </p>
       </section>
-
-      <p v-if="directory?.loaded && !groups.length" class="muted small members__empty">{{ t('chat.noMembersFound') }}</p>
-
-      <!-- Next directory page: loaded when this scrolls into view, or on click -->
-      <div ref="sentinel" class="members__more">
-        <Button
-          v-if="directory?.nextCursor"
-          :label="t('chat.loadMoreMembers')"
-          :loading="directory.loading"
-          text
-          size="small"
-          @click="chat.loadMoreMembers(room.id)"
-        />
-        <i v-else-if="directory?.loading" class="pi pi-spin pi-spinner muted" :aria-label="t('chat.loadingMembers')"></i>
-      </div>
 
       <section v-if="isModerator" class="members__group members__mod">
         <h3><i class="pi pi-volume-off" aria-hidden="true"></i> {{ t('chat.mutedMembers') }} — {{ chat.liveMutes.length }}</h3>
@@ -99,7 +97,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
 import IconField from 'primevue/iconfield'
@@ -135,66 +133,32 @@ const isModerator = computed(() => access.isAdmin || access.can('chat.mute'))
 /** Without a live connection we cannot tell who is online, so everyone is listed together */
 const presenceKnown = computed(() => chat.status === 'connected')
 
-const directory = computed(() => chat.membersFor(props.room.id))
-const search = ref(directory.value?.search ?? '')
+/** Rendering is capped: a busy room can hold thousands of people; the search narrows it down */
+const MAX_VISIBLE = 200
+
+const search = ref('')
+const term = computed(() => search.value.trim().toLocaleLowerCase())
 
 function byRank(a: ChatMember, b: ChatMember): number {
   return Number(b.is_admin) - Number(a.is_admin) || a.name.localeCompare(b.name)
 }
 
 /**
- * Online: everyone in the room's presence channel (cluster wide, from Reverb), filtered by the
- * search on this side. Offline: the directory pages loaded so far (alphabetical, from the API),
- * minus whoever is online. The directory has no total: counting 100k members per page is
- * exactly the cost keyset pagination avoids.
+ * Only the people with this room open right now: the room's presence channel (cluster wide, from
+ * Reverb, updated live as they join and leave). Searching filters that list here, instantly and
+ * without a request. Yourself first, then administrators, then by name.
  */
-const groups = computed(() => {
-  const listed = directory.value?.items ?? []
-  if (!presenceKnown.value) return listed.length ? [{ key: 'all', label: t('chat.members'), count: null, members: listed }] : []
+const online = computed(() =>
+  [...(chat.online[props.room.id] ?? [])].sort((a, b) => Number(b.id === me.value) - Number(a.id === me.value) || byRank(a, b))
+)
+const matches = computed(() => (term.value ? online.value.filter((m) => m.name.toLocaleLowerCase().includes(term.value)) : online.value))
+const visible = computed(() => matches.value.slice(0, MAX_VISIBLE))
 
-  const term = search.value.trim().toLocaleLowerCase()
-  const online = (chat.online[props.room.id] ?? []).filter((m) => !term || m.name.toLocaleLowerCase().includes(term)).sort(byRank)
-  const onlineIds = new Set(online.map((m) => m.id))
-  const offline = listed.filter((m) => !onlineIds.has(m.id))
-  return [
-    { key: 'online', label: t('chat.online'), count: online.length as number | null, members: online },
-    { key: 'offline', label: t('chat.offline'), count: null, members: offline }
-  ].filter((g) => g.members.length)
-})
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function onSearch(): void {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void chat.loadMembers(props.room.id, search.value), 300)
-}
-
-// Another room: show its own search
+// Another room: start with its full list
 watch(
   () => props.room.id,
-  () => {
-    clearTimeout(searchTimer)
-    search.value = directory.value?.search ?? ''
-  }
+  () => (search.value = '')
 )
-
-// Infinite scroll: fetch the next page when the end of the list comes into view
-const scroller = ref<HTMLElement | null>(null)
-const sentinel = ref<HTMLElement | null>(null)
-let observer: IntersectionObserver | null = null
-onMounted(() => {
-  if (!sentinel.value || typeof IntersectionObserver === 'undefined') return
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) void chat.loadMoreMembers(props.room.id)
-    },
-    { root: scroller.value, rootMargin: '200px' }
-  )
-  observer.observe(sentinel.value)
-})
-onUnmounted(() => {
-  observer?.disconnect()
-  clearTimeout(searchTimer)
-})
 
 function muteLabel(mute: ChatMute): string {
   return mute.expires_at ? t('chat.mutedUntil', { time: time.full(mute.expires_at) }) : t('chat.mutedForever')
@@ -249,12 +213,6 @@ function openMenu(event: Event, member: ChatMember): void {
 .members__empty {
   margin: 1rem 0.4rem;
 }
-.members__more {
-  display: flex;
-  justify-content: center;
-  min-height: 1px;
-  padding: 0.5rem 0;
-}
 .members__scroll {
   flex: 1;
   min-height: 0;
@@ -291,9 +249,6 @@ function openMenu(event: Event, member: ChatMember): void {
 .member:hover,
 .mute:hover {
   background: var(--surface);
-}
-.member--away {
-  opacity: 0.62;
 }
 .member__name {
   flex: 1;

@@ -6,6 +6,9 @@ use App\Authorization\PermissionSynchronizer;
 use App\Enums\AppointmentReason;
 use App\Enums\AppointmentStatus;
 use App\Enums\TenantType;
+use App\Media\Demo\DemoPictures;
+use App\Media\MediaCollection;
+use App\Media\MediaLibrary;
 use App\Models\Appointment;
 use App\Models\Patient;
 use App\Models\Product;
@@ -14,16 +17,38 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Marketplace\OrderService;
 use App\Tenancy\TenantContext;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Artisan;
+use Throwable;
 
 /**
  * Demo clinic + demo shop. Every account's password is "password".
+ *
+ * Every demo account and product gets a generated picture, stored through the same pipeline as
+ * an upload. Pictures are added to records that have none, so rerunning this seeder on an
+ * existing database fills them in without touching anything else. With DEMO_BULK_MEMBERS set,
+ * `users:bulk-seed` then adds that many members (with pictures) to each workspace.
  */
 class DemoTenantSeeder extends Seeder
 {
+    private const CATALOGUE = [
+        ['AUR-001', 'Aurora Headphones', 'audio', 12900, 24],
+        ['PUL-002', 'Pulse Smartwatch', 'wearables', 19900, 6],
+        ['NIM-003', 'Nimbus Desk Lamp', 'home', 4900, 41],
+        ['VOY-004', 'Voyager Backpack', 'accessories', 8900, 0],
+        ['ECH-005', 'Echo Bluetooth Speaker', 'audio', 7900, 15],
+        ['ORB-006', 'Orbit Fitness Band', 'wearables', 5900, 32],
+        // Imported items priced in their supplier's currency: orders convert them
+        ['ZEN-007', 'Zen Travel Mug', 'home', 2499, 50, 'USD'],
+        ['LUM-008', 'Lumen E-Reader', 'accessories', 11900, 12, 'GBP'],
+    ];
+
     public function __construct(
         private readonly PermissionSynchronizer $synchronizer,
         private readonly TenantContext $context,
+        private readonly MediaLibrary $media,
+        private readonly DemoPictures $pictures,
     ) {}
 
     public function run(): void
@@ -44,8 +69,62 @@ class DemoTenantSeeder extends Seeder
         $this->user($shop, 'Sam Sales', 'sales@market.test', ['sales']);
 
         $this->context->runAs($shop, fn () => $this->seedShop($manager));
+        $this->context->runAs($shop, fn () => $this->seedProductPictures());
 
         $this->call(ChatDemoSeeder::class);
+
+        $this->seedBulkMembers();
+    }
+
+    /**
+     * Large workspaces for pagination / load testing (DEMO_BULK_MEMBERS per workspace).
+     */
+    private function seedBulkMembers(): void
+    {
+        $count = (int) config('tenancy.demo.bulk_members');
+
+        if ($count < 1) {
+            return;
+        }
+
+        $arguments = ['count' => $count, '--no-interaction' => true];
+
+        // Through the seeding command when there is one, so its progress shows in the boot log
+        $this->command !== null
+            ? $this->command->call('users:bulk-seed', $arguments)
+            : Artisan::call('users:bulk-seed', $arguments);
+    }
+
+    private function seedProductPictures(): void
+    {
+        if (! DemoPictures::available()) {
+            return;
+        }
+
+        $products = Product::query()
+            ->whereIn('sku', array_column(self::CATALOGUE, 0))
+            ->whereNull('image_media_id')
+            ->get();
+
+        foreach ($products as $product) {
+            $this->attachPicture($product, 'image', MediaCollection::Product, $this->pictures->product($product->sku, $product->category));
+        }
+    }
+
+    /**
+     * Best effort: demo pictures are decoration, so an unreachable media disk (e.g. an S3 bucket
+     * not configured yet) is a warning, never a failed first boot.
+     */
+    private function attachPicture(Model $owner, string $relation, MediaCollection $collection, string $path): void
+    {
+        try {
+            $this->media->attach($owner, $relation, $collection, $path);
+        } catch (Throwable $e) {
+            report($e);
+            $this->command?->warn("Demo picture skipped ({$e->getMessage()}).");
+        } finally {
+            @unlink($path);
+        }
     }
 
     private function tenant(string $name, string $slug, TenantType $type, string $timezone): Tenant
@@ -73,6 +152,10 @@ class DemoTenantSeeder extends Seeder
         $user->syncRoles(
             Role::query()->withoutGlobalScopes()->where('tenant_id', $tenant->id)->whereIn('slug', $roles)->pluck('id')->all()
         );
+
+        if ($user->avatar_media_id === null && DemoPictures::available()) {
+            $this->attachPicture($user, 'avatar', MediaCollection::Avatar, $this->pictures->avatar($email));
+        }
 
         return $user;
     }
@@ -109,19 +192,7 @@ class DemoTenantSeeder extends Seeder
             return;
         }
 
-        $catalogue = [
-            ['AUR-001', 'Aurora Headphones', 'audio', 12900, 24],
-            ['PUL-002', 'Pulse Smartwatch', 'wearables', 19900, 6],
-            ['NIM-003', 'Nimbus Desk Lamp', 'home', 4900, 41],
-            ['VOY-004', 'Voyager Backpack', 'accessories', 8900, 0],
-            ['ECH-005', 'Echo Bluetooth Speaker', 'audio', 7900, 15],
-            ['ORB-006', 'Orbit Fitness Band', 'wearables', 5900, 32],
-            // Imported items priced in their supplier's currency: orders convert them
-            ['ZEN-007', 'Zen Travel Mug', 'home', 2499, 50, 'USD'],
-            ['LUM-008', 'Lumen E-Reader', 'accessories', 11900, 12, 'GBP'],
-        ];
-
-        $products = collect($catalogue)->map(fn (array $p) => Product::query()->create([
+        $products = collect(self::CATALOGUE)->map(fn (array $p) => Product::query()->create([
             'sku' => $p[0], 'name' => $p[1], 'category' => $p[2], 'price_cents' => $p[3], 'stock' => $p[4], 'currency' => $p[5] ?? 'EUR',
         ]));
 

@@ -1,6 +1,6 @@
 import { http } from '../http'
 import type { Resource } from '../../types/api'
-import type { ChatAudience, ChatMember, ChatMessage, ChatMute, ChatRoleOption, ChatRoom } from '../../types/models'
+import type { ChatAudience, ChatMessage, ChatMute, ChatRoleOption, ChatRoom } from '../../types/models'
 
 export interface ChatRoomPayload {
   name: string
@@ -20,18 +20,6 @@ export interface ChatMutePayload {
   /** One of CHAT_MUTE_DURATIONS; null = until lifted */
   duration_minutes?: number | null
   reason?: string | null
-}
-
-export interface ChatMemberQuery {
-  room?: number
-  search?: string
-  cursor?: string | null
-  per_page?: number
-}
-
-export interface ChatMemberPage {
-  data: ChatMember[]
-  meta: { per_page: number; next_cursor: string | null }
 }
 
 /** Mirrors ChatMute::DURATIONS on the API (15m, 1h, 24h, 7d) */
@@ -58,12 +46,6 @@ export const chatApi = {
   send: (roomId: number, body: string) =>
     http.post<Resource<ChatMessage>>(`/chat/rooms/${roomId}/messages`, { body }).then((r) => r.data),
   deleteMessage: (id: number) => http.delete(`/chat/messages/${id}`),
-
-  /**
-   * Directory of the members who can chat; with a room, only those who may enter it.
-   * Keyset paginated (workspaces can hold 100k+ members): pass meta.next_cursor back as `cursor`.
-   */
-  members: (params: ChatMemberQuery = {}) => http.get<ChatMemberPage>('/chat/members', { ...params }),
 
   mutes: () => http.get<{ data: ChatMute[] }>('/chat/mutes').then((r) => r.data),
   mute: (payload: ChatMutePayload) => http.post<Resource<ChatMute>>('/chat/mutes', payload).then((r) => r.data),

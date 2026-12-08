@@ -11,7 +11,10 @@ use Illuminate\Support\Str;
 
 class RoleService
 {
-    public function __construct(private readonly PermissionCache $cache) {}
+    public function __construct(
+        private readonly PermissionCache $cache,
+        private readonly AdminContinuityGuard $admins,
+    ) {}
 
     /**
      * @param  array{name: string, description?: ?string, is_admin?: bool, permissions?: list<string>}  $data
@@ -42,7 +45,14 @@ class RoleService
         }
 
         return DB::transaction(function () use ($role, $data) {
-            $role->fill(collect($data)->only(['name', 'description', 'is_admin'])->all())->save();
+            $role->fill(collect($data)->only(['name', 'description', 'is_admin'])->all());
+
+            // A custom admin role losing its flag must not take the last administrator with it
+            if ($role->isDirty('is_admin') && ! $role->is_admin) {
+                $this->admins->ensureAfterRoleChange($role);
+            }
+
+            $role->save();
 
             if (array_key_exists('permissions', $data)) {
                 $this->syncPermissions($role, $data['permissions']);
@@ -58,7 +68,10 @@ class RoleService
             throw new BusinessRuleException(__('messages.system_role_locked'), 'system_role_locked', 422);
         }
 
-        $role->delete();
+        DB::transaction(function () use ($role) {
+            $this->admins->ensureAfterRoleChange($role);
+            $role->delete();
+        });
     }
 
     /**

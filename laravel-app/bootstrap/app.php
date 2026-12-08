@@ -9,11 +9,13 @@ use App\Http\Middleware\ResolveClientTheme;
 use App\Http\Middleware\ResolveTenant;
 use App\Http\Middleware\SetClientPreferences;
 use App\Http\Middleware\SetUserLocale;
+use App\Media\InvalidImage;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Exceptions\InvalidSignatureException;
 use Illuminate\Routing\Middleware\SubstituteBindings;
@@ -64,6 +66,19 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // A bad upload is the client's mistake, answered with a 422: not worth a log line
+        $exceptions->dontReport(InvalidImage::class);
+
+        // Body over PHP's post_max_size (nginx normally refuses it first, with the same code)
+        $exceptions->render(function (PostTooLargeException $e, Request $request) {
+            if ($request->is('api/*')) {
+                return response()->json([
+                    'message' => __('messages.upload_too_large', ['max' => intdiv((int) config('media.max_file_kb'), 1024)]),
+                    'code' => 'payload_too_large',
+                ], 413);
+            }
+        });
 
         // Uniform, non-leaky messages for common HTTP errors on the API
         $exceptions->render(function (NotFoundHttpException $e, Request $request) {

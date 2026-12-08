@@ -2,9 +2,11 @@
 
 use App\Http\Controllers\Api\V1\Admin\PermissionController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
+use App\Http\Controllers\Api\V1\Admin\UserAvatarController;
 use App\Http\Controllers\Api\V1\Admin\UserController;
 use App\Http\Controllers\Api\V1\AppConfigController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
+use App\Http\Controllers\Api\V1\Auth\AvatarController;
 use App\Http\Controllers\Api\V1\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\V1\Auth\PasswordResetController;
 use App\Http\Controllers\Api\V1\Auth\ProfileController;
@@ -71,8 +73,19 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
     Route::middleware(['auth:api', 'tenant', 'verified', 'user.locale', 'throttle:api'])->group(function () {
 
+        // Own profile picture (multipart field "image"). Verified accounts only, and rate limited
+        // on top of `api`: every upload is decoded and resized in the request
+        Route::post('auth/profile/avatar', [AvatarController::class, 'store'])
+            ->middleware('throttle:uploads')
+            ->name('auth.avatar.store');
+        Route::delete('auth/profile/avatar', [AvatarController::class, 'destroy'])->name('auth.avatar.destroy');
+
         // Administration: available to every tenant type, gated by users.* / roles.* permissions
         Route::prefix('admin')->name('admin.')->group(function () {
+            Route::post('users/{user}/avatar', [UserAvatarController::class, 'store'])
+                ->middleware('throttle:uploads')
+                ->name('users.avatar.store');
+            Route::delete('users/{user}/avatar', [UserAvatarController::class, 'destroy'])->name('users.avatar.destroy');
             Route::apiResource('users', UserController::class);
             Route::apiResource('roles', RoleController::class);
             Route::get('permissions', [PermissionController::class, 'index'])
@@ -146,6 +159,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->middleware('permission:marketing.view')
                 ->name('insights.top-products');
 
+            Route::post('products/{product}/image', [Marketplace\ProductImageController::class, 'store'])
+                ->middleware('throttle:uploads')
+                ->name('products.image.store');
+            Route::delete('products/{product}/image', [Marketplace\ProductImageController::class, 'destroy'])->name('products.image.destroy');
             Route::apiResource('products', Marketplace\ProductController::class);
 
             Route::post('orders/{order}/payments', [Marketplace\OrderPaymentController::class, 'store'])

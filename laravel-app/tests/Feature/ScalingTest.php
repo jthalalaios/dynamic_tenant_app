@@ -3,11 +3,13 @@
 use App\Authorization\PermissionSynchronizer;
 use App\Enums\TenantType;
 use App\Models\ChatRoom;
+use App\Models\Media;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Passport\Client;
 
 /*
@@ -110,37 +112,60 @@ describe('admin user list', function () {
     it('renders only the listed fields and the roles', function () {
         $user = $this->actingAsUser($this->admin)->getJson('/api/v1/admin/users')->assertOk()->json('data.0');
 
-        expect(array_keys($user))->toBe(['id', 'name', 'email', 'timezone', 'locale', 'currency', 'is_active', 'last_login_at', 'created_at', 'roles'])
+        expect(array_keys($user))->toBe(['id', 'name', 'email', 'timezone', 'locale', 'currency', 'is_active', 'last_login_at', 'created_at', 'avatar', 'roles'])
             ->and($user['roles'][0])->toHaveKeys(['id', 'name', 'slug', 'is_admin', 'is_system']);
     });
 });
 
 describe('users:bulk-seed', function () {
-    beforeEach(fn () => app(PermissionSynchronizer::class)->syncPermissions());
+    beforeEach(function () {
+        app(PermissionSynchronizer::class)->syncPermissions();
+        config(['media.disk' => 'public']);
+        Storage::fake('public');
+    });
 
-    it('creates verified chat members split across the workspaces, and tops up on rerun', function () {
-        $this->artisan('users:bulk-seed', ['count' => 11, '--chunk' => 4])->assertSuccessful();
+    it('creates verified chat members in each workspace, and tops up on rerun', function () {
+        $this->artisan('users:bulk-seed', ['count' => 11, '--chunk' => 4, '--avatars' => 0])->assertSuccessful();
 
         $bulk = fn () => User::query()->withoutGlobalScopes()->where('email', 'like', '%@bulk.%');
         $perTenant = $bulk()->get()->groupBy('tenant_id')->map->count()->sort()->values()->all();
 
-        expect($bulk()->count())->toBe(11)
-            ->and($perTenant)->toBe([5, 6])
+        expect($bulk()->count())->toBe(22)
+            ->and($perTenant)->toBe([11, 11])
             ->and($bulk()->whereNull('email_verified_at')->count())->toBe(0)
             ->and($bulk()->first()->hasPermission('chat.view'))->toBeTrue()
             ->and($bulk()->first()->roleSlugs())->toBe(['member']);
 
         // Idempotent: same count is a no-op, a bigger one only adds the difference
-        $this->artisan('users:bulk-seed', ['count' => 11])->assertSuccessful();
-        expect($bulk()->count())->toBe(11)
-            ->and(DB::table('role_user')->whereIn('user_id', $bulk()->pluck('id'))->count())->toBe(11);
+        $this->artisan('users:bulk-seed', ['count' => 11, '--avatars' => 0])->assertSuccessful();
+        expect($bulk()->count())->toBe(22)
+            ->and(DB::table('role_user')->whereIn('user_id', $bulk()->pluck('id'))->count())->toBe(22);
 
-        $this->artisan('users:bulk-seed', ['count' => 14])->assertSuccessful();
-        expect($bulk()->count())->toBe(14);
+        $this->artisan('users:bulk-seed', ['count' => 14, '--avatars' => 0])->assertSuccessful();
+        expect($bulk()->count())->toBe(28);
+    });
+
+    it('gives every member a picture from a shared pool, stored once even across reruns', function () {
+        $this->artisan('users:bulk-seed', ['count' => 9, '--avatars' => 4, '--theme' => ['doctor']])->assertSuccessful();
+
+        $bulk = fn () => User::query()->withoutGlobalScopes()->where('email', 'like', '%@bulk.%');
+        expect($bulk()->whereNull('avatar_media_id')->count())->toBe(0)
+            ->and($bulk()->distinct()->count('avatar_media_id'))->toBe(4)
+            ->and(Media::query()->withoutGlobalScopes()->count())->toBe(4);
+
+        // Generated pictures are deterministic: a rerun re-uses them, new members get them too
+        $this->artisan('users:bulk-seed', ['count' => 12, '--avatars' => 4, '--theme' => ['doctor']])->assertSuccessful();
+        expect($bulk()->whereNull('avatar_media_id')->count())->toBe(0)
+            ->and(Media::query()->withoutGlobalScopes()->count())->toBe(4)
+            ->and(count(Storage::disk('public')->allFiles()))->toBe(4 * 3);
+
+        // Never more pictures than members
+        $this->artisan('users:bulk-seed', ['count' => 2, '--avatars' => 50, '--theme' => ['marketplace']])->assertSuccessful();
+        expect(Media::query()->withoutGlobalScopes()->count())->toBe(6);
     });
 
     it('fills a single workspace on request', function () {
-        $this->artisan('users:bulk-seed', ['count' => 3, '--theme' => ['marketplace']])->assertSuccessful();
+        $this->artisan('users:bulk-seed', ['count' => 3, '--theme' => ['marketplace'], '--avatars' => 0])->assertSuccessful();
 
         $tenant = Tenant::query()->where('slug', config('tenancy.workspaces.marketplace.slug'))->firstOrFail();
         expect(User::query()->withoutGlobalScopes()->where('tenant_id', $tenant->id)->count())->toBe(3);

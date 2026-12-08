@@ -21,6 +21,7 @@ class ProductResource extends JsonResource
             'currency' => $this->currency,
             'stock' => $this->stock,
             'is_active' => $this->is_active,
+            'image' => MediaResource::forRelation($this, 'image'),
             'created_at' => to_user_timezone($this->created_at),
         ];
     }

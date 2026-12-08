@@ -11,6 +11,19 @@ export interface Tenant {
   currency: string
 }
 
+/**
+ * A stored image, re-encoded by the API as WebP at fixed sizes: one URL per variant
+ * (avatars: sm 96px, md 256px, lg 512px; products: thumb 160px, card 640×480, large ≤1600px).
+ * URLs are immutable (a new upload gets new ones), so browsers cache them for good.
+ */
+export interface MediaImage {
+  id: number
+  /** Size of the uploaded (oriented) source */
+  width: number
+  height: number
+  urls: Record<string, string>
+}
+
 export interface SessionUser {
   id: number
   name: string
@@ -19,6 +32,7 @@ export interface SessionUser {
   locale: string | null
   /** Own display currency; null = the workspace's */
   currency: string | null
+  avatar: MediaImage | null
   last_login_at: string | null
   email_verified_at: string | null
   /** True while app features are locked until the email is verified */
@@ -69,6 +83,7 @@ export interface TeamMember {
   is_active: boolean
   last_login_at: string | null
   created_at: string
+  avatar: MediaImage | null
   roles?: Role[]
 }
 
@@ -169,6 +184,7 @@ export interface StoreProduct {
   currency: string
   stock: number
   is_active: boolean
+  image: MediaImage | null
   created_at: string
 }
 

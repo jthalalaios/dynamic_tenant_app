@@ -3,13 +3,14 @@
 namespace App\Services\Admin;
 
 use App\Exceptions\BusinessRuleException;
-use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 class UserService
 {
+    public function __construct(private readonly AdminContinuityGuard $admins) {}
+
     /**
      * @param  array<string, mixed>  $data  validated input; `role_ids` already restricted to the tenant
      */
@@ -38,12 +39,12 @@ class UserService
                 throw new BusinessRuleException(__('messages.cannot_deactivate_self'), 'self_deactivation', 422);
             }
 
-            if (array_key_exists('role_ids', $data)) {
-                $this->guardLastAdmin($user, $data['role_ids']);
-            }
+            $deactivating = array_key_exists('is_active', $data) && ! $data['is_active'];
 
-            if (array_key_exists('is_active', $data) && ! $data['is_active']) {
-                $this->guardLastAdmin($user, []);
+            if ($deactivating) {
+                $this->admins->ensureAfterMemberChange($user, null);
+            } elseif (array_key_exists('role_ids', $data)) {
+                $this->admins->ensureAfterMemberChange($user, array_map('intval', $data['role_ids']));
             }
 
             $attributes = Arr::except($data, ['role_ids']);
@@ -70,37 +71,9 @@ class UserService
         }
 
         DB::transaction(function () use ($user) {
-            $this->guardLastAdmin($user, []);
+            $this->admins->ensureAfterMemberChange($user, null);
             $user->tokens()->update(['revoked' => true]);
             $user->delete();
         });
-    }
-
-    /**
-     * Refuse changes that would leave the tenant without an active administrator.
-     *
-     * @param  list<int>  $nextRoleIds
-     */
-    private function guardLastAdmin(User $user, array $nextRoleIds): void
-    {
-        $adminRoleIds = Role::query()->where('is_admin', true)->pluck('id');
-
-        $isAdminNow = $user->roles()->whereIn('roles.id', $adminRoleIds)->exists();
-        $staysAdmin = $adminRoleIds->intersect($nextRoleIds)->isNotEmpty();
-
-        if (! $isAdminNow || $staysAdmin) {
-            return;
-        }
-
-        $otherAdmins = User::query()
-            ->whereKeyNot($user->getKey())
-            ->where('is_active', true)
-            ->whereHas('roles', fn ($q) => $q->whereIn('roles.id', $adminRoleIds))
-            ->lockForUpdate()
-            ->count();
-
-        if ($otherAdmins === 0) {
-            throw new BusinessRuleException(__('messages.last_admin'), 'last_admin', 422);
-        }
     }
 }

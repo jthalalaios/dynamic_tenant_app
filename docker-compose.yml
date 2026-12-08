@@ -2,7 +2,8 @@
 #
 #   browser ──► nginx :8080 ──┬─► laravel-app × API_REPLICAS   (PHP-FPM, round robin / least_conn)
 #                             └─► reverb      × REVERB_REPLICAS (websockets, Redis pub/sub)
-#   queue, scheduler: their own containers (same image), restarted independently
+#   queue × QUEUE_REPLICAS, scheduler: their own containers (same image), restarted independently
+#   Only this machine and ALLOWED_IPS reach nginx and the Vite dev servers (403 otherwise)
 #   postgres, redis-alpine: loopback-only host ports for local tools
 #
 # Shared by every Laravel container (api, queue, scheduler, reverb)
@@ -54,6 +55,19 @@ x-laravel-env: &laravel-env
   REVERB_APP_RATE_LIMITING_ENABLED: "true"
   REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS: ${REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS:-60}
   REVERB_APP_RATE_LIMIT_DECAY_SECONDS: ${REVERB_APP_RATE_LIMIT_DECAY_SECONDS:-60}
+  # Uploads (config/media.php). One source of truth in the root .env:
+  #   UPLOAD_MAX_FILE_SIZE_MB     per image, validated by Laravel (readable 422)
+  #   UPLOAD_MAX_REQUEST_SIZE_MB  whole request: PHP post_max_size / upload_max_filesize here,
+  #                               nginx client_max_body_size below (must stay above the file limit)
+  # PHP reads PHP_* when it starts (configuration/app_conf/php/uploads.ini): no rebuild needed
+  UPLOAD_MAX_FILE_SIZE_MB: ${UPLOAD_MAX_FILE_SIZE_MB:-10}
+  UPLOAD_MAX_REQUEST_SIZE_MB: ${UPLOAD_MAX_REQUEST_SIZE_MB:-12}
+  PHP_UPLOAD_MAX_FILESIZE: ${UPLOAD_MAX_REQUEST_SIZE_MB:-12}M
+  PHP_POST_MAX_SIZE: ${UPLOAD_MAX_REQUEST_SIZE_MB:-12}M
+  PHP_MEMORY_LIMIT: ${PHP_MEMORY_LIMIT:-256M}
+  MEDIA_DISK: ${MEDIA_DISK:-public}
+  # Demo data on the first boot: chat members per workspace, each with a picture (0 = none)
+  DEMO_BULK_MEMBERS: ${DEMO_BULK_MEMBERS:-100000}
 
 x-laravel-volumes: &laravel-volumes
   - ./laravel-app:/var/www/html
@@ -70,6 +84,8 @@ x-vite-env: &vite-env
   VITE_REVERB_HOST: ${REVERB_PUBLIC_HOST:-localhost}
   VITE_REVERB_PORT: ${REVERB_PUBLIC_PORT:-8080}
   VITE_REVERB_SCHEME: ${REVERB_PUBLIC_SCHEME:-http}
+  # Client IP allow-list of the dev server (vite.config.ts), same list as nginx's
+  ALLOWED_IPS: ${ALLOWED_IPS:-}
 
 services:
   # PHP-FPM API, API_REPLICAS of them behind nginx. Each boots through entrypoint.sh: the release
@@ -104,11 +120,15 @@ services:
       start_period: 300s
       start_interval: 2s
 
-  # Queue worker (Redis queue: mail, broadcasts). Recycled hourly; after changing job code:
-  # `docker compose restart queue`
+  # Queue workers (Redis queue: mail, broadcasts, exchange rates, media pruning), QUEUE_REPLICAS
+  # of them (default 2): a long job on one never holds up the rest, and a crashed worker is not
+  # a stopped queue. Redis hands each job to exactly one worker. Recycled hourly; after changing
+  # job code: `docker compose restart queue`
   queue:
     image: laravel-vue-app:local
     pull_policy: never
+    deploy:
+      replicas: ${QUEUE_REPLICAS:-2}
     working_dir: /var/www/html
     restart: unless-stopped
     user: www-data
@@ -301,14 +321,30 @@ services:
 
   # Edge load balancer: API (FastCGI) across laravel-app replicas, websockets across reverb
   # replicas. Both upstreams re-resolve their service names, so scaling or restarts need no reload.
+  # The config is a template rendered from the NGINX_* values below each time nginx starts
+  # (configuration/nginx/templates): change the root .env, then `docker compose up -d nginx`.
   nginx:
     image: nginx:1.31.10-alpine3.24
     container_name: nginx
     restart: unless-stopped
     ports:
       - "${HTTP_HOST_PORT}:${HTTP_PORT}"
+    environment:
+      # Only these are substituted: nginx's own $uri, $host... stay untouched
+      NGINX_ENVSUBST_FILTER: "^NGINX_"
+      NGINX_LISTEN_PORT: ${HTTP_PORT:-80}
+      NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-localhost}
+      NGINX_PHP_UPSTREAM: laravel-app:9000
+      NGINX_REVERB_UPSTREAM: reverb:8080
+      NGINX_CLIENT_MAX_BODY_SIZE: ${UPLOAD_MAX_REQUEST_SIZE_MB:-12}m
+      NGINX_FASTCGI_READ_TIMEOUT: ${NGINX_FASTCGI_READ_TIMEOUT:-60s}
+      # Client IP allow-list: this machine always, plus these (comma separated IPs / CIDRs).
+      # Read by entrypoint.d/05-ip-allowlist.sh at start; an invalid entry stops nginx
+      ALLOWED_IPS: ${ALLOWED_IPS:-}
     volumes:
-      - ./configuration/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./configuration/nginx/templates:/etc/nginx/templates:ro
+      # Runs before the templates are rendered (the image's other entrypoint scripts stay)
+      - ./configuration/nginx/entrypoint.d/05-ip-allowlist.sh:/docker-entrypoint.d/05-ip-allowlist.sh:ro
       # Read-only: static files from public/ (incl. the public/storage link) and the path
       # nginx resolves for the front controller
       - ./laravel-app:/var/www/html:ro
@@ -319,6 +355,14 @@ services:
         condition: service_started
     networks:
       - laravel-vue3-app-network
+    healthcheck:
+      # Answered by nginx itself: the rendered config loaded and the listener is up
+      test: ["CMD-SHELL", "wget -q -O /dev/null \"http://127.0.0.1:$${NGINX_LISTEN_PORT}/nginx-health\" || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
 
 volumes:
   laravel-app-data:

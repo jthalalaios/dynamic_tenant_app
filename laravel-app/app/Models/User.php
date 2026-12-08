@@ -6,6 +6,7 @@ use App\Authorization\HasRoles;
 use App\Currency\Currency;
 use App\Notifications\Auth\ResetPasswordNotification;
 use App\Notifications\Auth\VerifyEmailNotification;
+use App\Services\Admin\UserDirectoryCache;
 use App\Tenancy\BelongsToTenant;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -13,6 +14,7 @@ use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -25,6 +27,16 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
 {
     /** @use HasFactory<UserFactory> */
     use BelongsToTenant, HasApiTokens, HasFactory, HasRoles, Notifiable;
+
+    protected static function booted(): void
+    {
+        $flush = fn (self $user) => app(UserDirectoryCache::class)->flushTenant($user->tenant_id);
+
+        static::created($flush);
+        static::deleted($flush);
+        // Renames change search results; logins (last_login_at) and the rest do not
+        static::updated(fn (self $user) => $user->wasChanged(['name', 'email']) ? $flush($user) : null);
+    }
 
     /**
      * Get the attributes that should be cast.
@@ -99,6 +111,16 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
         }
 
         return Currency::base()->code;
+    }
+
+    /**
+     * Profile picture. Set through App\Media\MediaLibrary only (not mass assignable).
+     *
+     * @return BelongsTo<Media, $this>
+     */
+    public function avatar(): BelongsTo
+    {
+        return $this->belongsTo(Media::class, 'avatar_media_id');
     }
 
     /**

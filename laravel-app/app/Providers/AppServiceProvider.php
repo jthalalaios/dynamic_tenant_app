@@ -6,6 +6,7 @@ use App\Authorization\PermissionRegistry;
 use App\Currency\ExchangeRateApiProvider;
 use App\Currency\ExchangeRateProvider;
 use App\Currency\ExchangeRateRepository;
+use App\Media\ImageProcessor;
 use App\Models\Appointment;
 use App\Models\Order;
 use App\Models\User;
@@ -42,6 +43,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(ChatDirectory::class);
         $this->app->singleton(PermissionRegistry::class);
         $this->app->singleton(PaymentManager::class);
+        // Limits come from config/media.php (bind, not singleton: tests change them per case)
+        $this->app->bind(ImageProcessor::class, fn () => ImageProcessor::fromConfig());
 
         // Scoped: rates are read once per request / queued job, and a long-running worker
         // never keeps an old snapshot between jobs
@@ -94,6 +97,12 @@ class AppServiceProvider extends ServiceProvider
 
         // Provider webhooks come from a few IPs in bursts (retries, backlogs)
         RateLimiter::for('webhooks', fn (Request $request) => Limit::perMinute(600)->by('webhook:'.$request->ip()));
+
+        // Image uploads per member: each one is decoded and resized in the request (CPU + memory)
+        RateLimiter::for('uploads', fn (Request $request) => [
+            Limit::perMinute(10)->by('uploads:'.($request->user()?->id ?: $request->ip())),
+            Limit::perHour(100)->by('uploads-hour:'.($request->user()?->id ?: $request->ip())),
+        ]);
 
         RateLimiter::for('verification', fn (Request $request) => Limit::perMinute(3)->by('verify:'.($request->user()?->id ?: $request->ip())));
 

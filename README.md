@@ -15,6 +15,7 @@ Both share authentication, role-based access control, team administration, a rea
 - [Architecture](#architecture)
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
+  - [Network access (IP allow-list)](#network-access-ip-allow-list)
 - [Features](#features)
   - [Workspaces and sign-up](#workspaces-and-sign-up)
   - [Authentication](#authentication)
@@ -24,7 +25,9 @@ Both share authentication, role-based access control, team administration, a rea
   - [Administration](#administration)
   - [Live chat](#live-chat)
   - [Branded emails](#branded-emails)
+  - [Pictures and uploads](#pictures-and-uploads)
   - [Themes, languages and time zones](#themes-languages-and-time-zones)
+  - [Frontend data layer](#frontend-data-layer)
 - [API overview](#api-overview)
 - [Project structure](#project-structure)
 - [Scaling and Kubernetes](#scaling-and-kubernetes)
@@ -37,13 +40,17 @@ Both share authentication, role-based access control, team administration, a rea
 
 - **Two products, one codebase.** The tenant type (`doctor` / `marketplace`) picks the menu, the features, the colours, and the email templates.
 - **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a chat-only **Member**; administrators promote them.
+- **Everyone lands on Home.** After signing in, signing up or confirming the email, users land on the home page with their full menu (Home first, then every page their roles open); its main button opens the first of those pages and is named after it ("Open Dashboard", or "Open Chat" for a member).
 - **Fine-grained permissions.** 32 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
 - **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
-- **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub). Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
+- **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub), and two queue workers share the jobs. Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
+- **Closed by default.** Only this machine and the addresses in `ALLOWED_IPS` reach the stack (nginx and the Vite dev servers); Kubernetes applies the same allow-list at the gateway. Everyone else gets `403`.
 - **Built for 100k+ users.** Indexed, column-selective queries; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
 - **Multi-currency and card payments.** EUR base currency, per-user display currency with correct decimals per currency (JPY 0, KWD 3), hourly exchange rates, and a pluggable payment provider (Stripe by default) for orders and visit fees.
-- **Tested.** 169 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Pictures for every member and product.** Uploads are validated before decoding, re-encoded to WebP at fixed sizes (metadata stripped), deduplicated per workspace and served by nginx with immutable caching. Limits live in one place (`.env`) and reach nginx, PHP and Laravel when the containers start.
+- **Predictable frontend state.** Every table is a Pinia store (rows, page, filters) with race-free requests, so a table comes back where you left it, and its page and filters live in the URL (shareable, survive reloads).
+- **Tested.** 206 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -57,7 +64,7 @@ flowchart LR
         Nginx["nginx :8080<br/>load balancer"]
         App["laravel-app × API_REPLICAS<br/>PHP 8.6 FPM"]
         Reverb["reverb × REVERB_REPLICAS<br/>WebSocket servers"]
-        Queue["queue<br/>queue:work"]
+        Queue["queue × QUEUE_REPLICAS<br/>queue:work"]
         Sched["scheduler<br/>schedule:work"]
         PG[("PostgreSQL 19")]
         Redis[("Redis 8.12")]
@@ -88,17 +95,17 @@ flowchart LR
 
 | Service | Role | Host port |
 |---|---|---|
-| `nginx` | Edge load balancer: the API (FastCGI) across the `laravel-app` replicas, websockets (`/app/*`) across the `reverb` replicas. Both upstreams re-resolve through Docker DNS, so scaling needs no reload | `8080` |
+| `nginx` | Edge load balancer: the API (FastCGI) across the `laravel-app` replicas, websockets (`/app/*`) across the `reverb` replicas, uploaded pictures (`/storage/*`) straight from disk. Both upstreams re-resolve through Docker DNS, so scaling needs no reload. Its config is a template rendered from `NGINX_*` env values on every start, and it only answers clients on the [allow-list](#network-access-ip-allow-list) | `8080` |
 | `laravel-app` | PHP-FPM API, `API_REPLICAS` containers (default 2). On boot each one takes a release lock shared by the replicas and runs the release once: dependencies if missing, Passport keys, migrations, permission sync, seed on first boot. Then FPM starts | via nginx |
-| `queue` | Redis queue worker (mail, broadcasts, exchange-rate fetches), recycled hourly | – |
+| `queue` | Redis queue workers, `QUEUE_REPLICAS` containers (default 2): mail, broadcasts, exchange-rate fetches, picture pruning. Each job runs on exactly one worker; recycled hourly | – |
 | `scheduler` | `schedule:work`: `presence:close-stale` every 5 minutes, `exchange-rates:fetch` hourly, `passport:purge` daily (all `onOneServer`) | – |
 | `reverb` | WebSocket servers (`REVERB_REPLICAS`, default 2), same image as `laravel-app`; Redis pub/sub connects them | via nginx |
-| `vue3-frontend` | Vite dev server for the SPA (runs as the unprivileged `node` user) | `5173` |
+| `vue3-frontend` | Vite dev server for the SPA (runs as the unprivileged `node` user; same allow-list as nginx) | `5173` |
 | `postgres` | PostgreSQL 19 | `127.0.0.1:5438` |
 | `redis-alpine` | Redis (password protected, AOF): cache, queue, sessions, rate limits, Reverb pub/sub | `127.0.0.1:6379` |
 | `vue3-doctor`, `vue3-market` | Optional standalone single-theme frontends (`--profile standalone`) | `5174`, `5175` |
 
-`laravel-app` only reports *healthy* once the release has succeeded and PHP-FPM is listening; nginx, `queue`, `scheduler` and `reverb` wait for that. Scale at runtime with `docker compose up -d --no-recreate --scale laravel-app=3 --scale reverb=3`.
+`laravel-app` only reports *healthy* once the release has succeeded and PHP-FPM is listening; nginx, `queue`, `scheduler` and `reverb` wait for that. Scale at runtime with `docker compose up -d --no-recreate --scale laravel-app=3 --scale reverb=3 --scale queue=3`.
 
 ### Load balancing and websocket scale-out
 
@@ -125,15 +132,9 @@ flowchart LR
    docker compose up -d --build --wait
    ```
 
-4. Open **http://localhost:5173**.
+4. Open **http://localhost:5173**. From another computer, add its address to `ALLOWED_IPS` first ([Network access](#network-access-ip-allow-list)).
 
-**Upgrading an existing checkout** (from the PHP 8.5 / PostgreSQL 18 / Node 22 stack):
-
-- PostgreSQL 19 cannot read an 18 data directory and refuses to start on it. Run `configuration/postgres/upgrade-major.sh` once: it stops the stack, dumps the database with the 18 image, checks the dump, restores it into 19 and starts everything again (the dump stays in `backups/`, git-ignored).
-- The frontends use new `*-node24-modules` volumes (Node 24, non-root). The old ones can go: `docker volume rm vue3-frontend-node-modules vue3-doctor-node-modules vue3-market-node-modules vue3-frontend-data-logs`.
-- Rebuild the images: `docker compose up -d --build --wait`.
-
-On first boot the database is migrated and seeded with demo data. Every demo account's password is `password`:
+On first boot the database is migrated and seeded with demo data: the accounts below, a product catalogue, and `DEMO_BULK_MEMBERS` (100,000) chat members **in each workspace**, everyone and every product with a generated picture (about 30 seconds). Every demo account's password is `password`:
 
 | Workspace | Email | Roles |
 |---|---|---|
@@ -162,7 +163,8 @@ docker compose --profile standalone up -d
 | `POSTGRES_DB_DATABASE`, `POSTGRES_DB_USERNAME`, `POSTGRES_DB_PASSWORD` | Database name and credentials |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_HOST_PORT` | Redis |
 | `HTTP_HOST_PORT`, `HTTP_PORT` | nginx (API and websockets) |
-| `API_REPLICAS`, `REVERB_REPLICAS` | PHP-FPM and Reverb containers behind nginx (default 2 each) |
+| `API_REPLICAS`, `REVERB_REPLICAS`, `QUEUE_REPLICAS` | PHP-FPM and Reverb containers behind nginx, and queue workers (default 2 each) |
+| `ALLOWED_IPS` | Extra clients allowed in, as IPs / CIDRs, comma separated (empty = this machine only); see [Network access](#network-access-ip-allow-list) |
 | `VITE_API_URL`, `VITE_PORT` | Where the SPA reaches the API (e.g. `http://localhost:8080/api`) |
 | `VITE_APP_THEMES`, `VITE_THEME_HOSTS` | Themes offered by the multi-theme SPA; theme per hostname |
 | `TENANCY_THEMES` | Themes the backend serves (empty = all) |
@@ -171,6 +173,35 @@ docker compose --profile standalone up -d
 | `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET` | Reverb credentials (the key is public; keep the secret private) |
 | `REVERB_PUBLIC_HOST`, `REVERB_PUBLIC_PORT`, `REVERB_PUBLIC_SCHEME` | Where browsers open the websocket (nginx) |
 | `REVERB_ALLOWED_ORIGINS` | Browser origins (hosts) allowed to open a socket (`localhost`; never `*` outside local experiments) |
+| `UPLOAD_MAX_FILE_SIZE_MB` | Largest picture, checked by Laravel (`10`) |
+| `UPLOAD_MAX_REQUEST_SIZE_MB` | Largest request body: nginx `client_max_body_size` and PHP `post_max_size` / `upload_max_filesize` (`12`; keep it above the file limit) |
+| `PHP_MEMORY_LIMIT` | PHP memory limit (`256M`; decoding a 25 MP picture needs ~100 MB) |
+| `MEDIA_DISK` | Where pictures are stored (`public`: served by nginx; `s3` for several hosts) |
+| `DEMO_BULK_MEMBERS` | Chat members per workspace seeded on the first boot, with pictures (`100000`; `0` = none) |
+| `NGINX_SERVER_NAME`, `NGINX_FASTCGI_READ_TIMEOUT` | nginx `server_name` (`localhost`) and API response timeout (`60s`) |
+
+All upload limits are applied when the containers start, with no rebuild: nginx renders `configuration/nginx/templates/default.conf.template` with `envsubst`, and PHP reads `${PHP_*}` in `configuration/app_conf/php/uploads.ini`. Change `.env`, then `docker compose up -d`.
+
+### Network access (IP allow-list)
+
+The stack answers only **this machine** and the addresses you list. Anyone else is refused before the app sees the request.
+
+```bash
+# root .env: single hosts and CIDR ranges, IPv4 or IPv6, comma separated
+ALLOWED_IPS=192.168.1.20,10.8.0.0/24,2001:db8::7
+docker compose up -d          # applied at start, no rebuild
+```
+
+| Where | How |
+|---|---|
+| nginx (API, websockets, pictures) | `configuration/nginx/entrypoint.d/05-ip-allowlist.sh` runs before the templates are rendered and writes `allow …; deny all;` rules, which the server block includes. Refused clients get `403 {"code":"ip_not_allowed"}`. |
+| Vite dev servers (`5173`–`5175`) | `vue3-frontend/vite/ipAllowlist.ts` checks each TCP connection, so page loads, modules and the hot-reload websocket are all covered. Refused connections are closed without an answer. |
+| Kubernetes | An Envoy Gateway `SecurityPolicy` at the edge (component `deploy/k8s/components/ip-allowlist`); see [deploy/k8s](deploy/k8s/README.md#ip-allow-list). |
+
+- **"This machine"** is `127.0.0.1`, `::1` and the Docker network's gateway. A browser on this machine reaches a published port through `docker-proxy`, so it arrives from the gateway address. Remote clients keep their own address (Docker NATs them through), so the list decides for them.
+- **Fails closed.** An entry that is not an IP or CIDR stops nginx and Vite from starting, instead of silently allowing more than intended. `0.0.0.0/0,::/0` opens the stack to everyone, explicitly.
+- **Docker Desktop (macOS / Windows):** every connection arrives from the VM's gateway, so the stack can't tell clients apart there; restrict access with the host firewall instead.
+- PostgreSQL and Redis are published on `127.0.0.1` only, so they are never reachable from the network, list or not.
 
 ### `laravel-app/.env` (Laravel)
 
@@ -191,6 +222,11 @@ docker compose --profile standalone up -d
 | `PAYMENT_PROVIDER` | `stripe` (default provider; a workspace can override it in `settings.payments.provider`) |
 | `PAYMENT_PROVIDERS_ENABLED` | `stripe` (comma-separated) |
 | `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET` | – (payments answer `503 payments_unavailable` until both are set) |
+| `MEDIA_MAX_MEGAPIXELS` | `25` (larger pictures are refused from their header, before decoding) |
+| `MEDIA_WEBP_QUALITY` | `82` |
+| `MEDIA_TENANT_QUOTA_MB` | `5120` (stored picture bytes per workspace; `0` = unlimited) |
+| `MEDIA_PRUNE_GRACE_MINUTES` | `15` (an unused picture is deleted only after this long untouched) |
+| `AWS_*` | Only with `MEDIA_DISK=s3`: `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_URL` (bucket or CDN URL), keys (or an IAM role) |
 
 Docker passes the database, Redis (`REDIS_CLIENT=predis`, cache / queue / sessions on Redis), Reverb and theme settings into the containers, and those override `laravel-app/.env`.
 
@@ -210,6 +246,7 @@ Docker passes the database, Redis (`REDIS_CLIENT=predis`, cache / queue / sessio
 - **Tokens.** Bearer tokens from Laravel Passport personal access tokens (12-hour lifetime by default). The API never redirects.
 - **Account endpoints:** login, sign-up, logout, current session (`/auth/me`), and profile (time zone, language).
 - **Email verification.** The signed link opens the frontend of the account's theme. Until it's verified, the user can only reach their own session pages. Resending is rate-limited and reports mail outages clearly. The waiting page unlocks by itself once the link is opened in another tab, on another device, or when the tab regains focus.
+- **Where you land.** Sign-in returns you to the page you were sent from when your account may open it (`?redirect=`, same-app paths only), otherwise to Home. Unconfirmed accounts land on the "verify your email" notice; confirming the link in the signed-in browser unlocks the app at once and *Continue* opens Home, with the full menu.
 - **Password reset.** The link is themed per account, and when the request comes from a standalone frontend it only acts on accounts of that theme.
 - **Rate limits** on authentication, the API, verification emails and chat messages.
 
@@ -278,7 +315,8 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 **Messaging**
 
-- Live delivery, typing indicators, and an online list per room through presence channels.
+- Live delivery and typing indicators through presence channels.
+- **Members panel: who is here now.** It lists only the people who have the room open (the room's presence channel, cluster wide, updated live as they come and go): you first, then administrators, then by name. The search filters that online list instantly, without a request, and never pulls in the workspace's offline members (100k+ of them). Very busy rooms render the first 200 matches; typing a name narrows them.
 - Unread badges per room, and a total on the navigation link.
 - History loads as you scroll up, messages are grouped by author and day, and there's a "new messages" jump button.
 - Drafts are kept per room. Enter sends; Shift+Enter starts a new line.
@@ -316,6 +354,16 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 - **Payments.** `PaymentManager` picks the provider per workspace; Stripe Checkout is the default driver, and others can be added with `PaymentManager::extend()`. Checkout converts the amount, keeps the rate, reuses an open checkout with the same terms and is idempotent. Webhooks are signature-checked, applied once (`payment_webhook_events`), and a second successful capture for the same order or visit is flagged `needs_refund`. Cancelling an order or appointment expires its open checkouts.
 - **Local Stripe testing:** put test keys in `laravel-app/.env`, then `stripe listen --forward-to localhost:8080/api/v1/payments/webhooks/stripe` and use the printed `whsec_…` as `STRIPE_WEBHOOK_SECRET`.
 
+### Pictures and uploads
+
+- **Where:** every user has a profile picture (Settings, the navbar, the Team page) and every product has a picture (Products page). Members with `users.update` set team members' pictures; `products.update` sets product pictures. New records take a picture in the same dialog: it is uploaded right after the record is created.
+- **Validated before decoding**, on the client (instant feedback, no wasted upload) and again on the API: the format is sniffed from the content (JPEG, PNG, WebP, GIF; SVG and anything else refused, whatever its name or Content-Type), at most `UPLOAD_MAX_FILE_SIZE_MB`, at least 64 px per side for avatars and 200 px for products, and at most 25 megapixels read from the header, so a small file that expands to gigabytes of pixels (a "pixel bomb") is never decoded.
+- **Re-encoded, never stored as sent:** each picture is decoded with GD, turned upright from its EXIF orientation, and written as WebP variants (avatars: 96, 256, 512 px squares; products: 160 px thumbnail, 640×480 card, up to 1600 px). The original bytes, EXIF/GPS metadata and anything appended to the file never reach the disk.
+- **Stored once:** identical pictures in a workspace share one stored copy (sha256), so 100,000 seeded members cost about 4 MB. Each stored picture gets a new ULID directory, so its URLs never change content and are cached for a year (`Cache-Control: immutable`).
+- **Cleaned up:** a replaced or removed picture is deleted once nothing references it and it has been untouched for 15 minutes (`media:prune`, hourly, and a delayed job), so a concurrent identical upload can never lose its file. A soft-deleted product keeps its picture.
+- **Limits:** 10 uploads per minute and 100 per hour per user, a storage quota per workspace, and uploads need a verified email.
+- **Served by nginx** from `storage/app/public` (`/storage/…`): only image extensions, `nosniff`, a sandboxing CSP, no PHP. With several hosts (Kubernetes), set `MEDIA_DISK=s3`: URLs then point at the bucket or its CDN.
+
 ### Themes, languages and time zones
 
 - **Multi-theme app.** Guests choose a theme; signing in locks it to the account's workspace type.
@@ -323,6 +371,18 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 - **Per-theme look.** Each theme has its own palette (clinic blue, shop red and amber) and a favicon recoloured to match.
 - **Languages.** English and Greek throughout, in both the UI and the API messages.
 - **Time zones.** Each user's own, otherwise the browser's or the workspace's. The API stores UTC and returns ISO-8601 dates in the viewer's time zone.
+
+### Frontend data layer
+
+Every server-paginated table (team, patients, appointments, products, orders) is backed by a **Pinia list store** (`src/stores/lists`), built by one factory, `defineListStore`:
+
+- **State that survives navigation.** The store holds the rows, the page, the page size and the filters, so going back to a table shows it at once, where you left it; a page older than 15 seconds is refreshed underneath.
+- **Race-free requests.** A newer request aborts the one in flight (`AbortController`), so fast typing or paging can never show an older answer. Aborted requests never raise an error toast.
+- **Mutations keep the cache right.** `create` and `remove` reload the page, so the next row moves up; `update` and row actions (check-in, status changes, pictures) swap the API's copy of the row in place. Deleting the last row of the last page steps back to the new last page.
+- **The URL is part of the state.** `useListTable` binds a store to PrimeVue's lazy `DataTable` and mirrors page, page size and filters in the query string (`/admin/users?page=40&role_id=3`). Shared links, reloads and back / forward restore the table; defaults are left out, so plain URLs stay plain. Search inputs are debounced (300 ms) and capped at 100 characters.
+- **Pagination** shows first / previous / pages / next / last, a localised range (`16–30 of 100,003`) and a page-size picker (15, 30, 50).
+- **Roles** are a small cached store (`useRolesStore`) shared by the Roles page and the Team page's role filter and picker; changing a role marks the team list stale (rows show role names).
+- **Clean sign-out.** Signing out, an expired session, or another account signing in on the same tab clears every list and the roles; changing your time zone marks the lists stale (the API renders wall times in it).
 
 ---
 
@@ -335,10 +395,10 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 | `GET /app` | Public bootstrap: served themes, workspace names, languages, features, currencies |
 | `GET /exchange-rates` | Public: latest EUR-based rates for the supported currencies, with a `stale` flag |
 | `/payments` | `{payment}` (status), `POST webhooks/{provider}` (provider-signed, no token) |
-| `/auth` | `login`, `register`, `forgot-password`, `reset-password`, `email/verify/{id}/{hash}`, `me`, `logout`, `profile`, `email/resend` |
-| `/admin` | `users`, `roles` (REST), `permissions` |
+| `/auth` | `login`, `register`, `forgot-password`, `reset-password`, `email/verify/{id}/{hash}`, `me`, `logout`, `profile`, `email/resend`, `profile/avatar` (`POST` multipart `image`, `DELETE`) |
+| `/admin` | `users`, `roles` (REST), `users/{user}/avatar` (`POST`, `DELETE`), `permissions` |
 | `/doctor` | `dashboard`, `patients`, `appointments` (+ `check-in`, `status`, `payments`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
-| `/marketplace` | `dashboard`, `products`, `orders` (+ `status`, `payments`), `insights/top-products` |
+| `/marketplace` | `dashboard`, `products` (+ `image`: `POST`, `DELETE`), `orders` (+ `status`, `payments`), `insights/top-products` |
 | `/chat` | `rooms` (+ `read`, `messages`), `messages/{id}`, `members`, `mutes` |
 | `POST /broadcasting/auth` | Websocket channel authorization (same token and workspace checks) |
 
@@ -350,9 +410,10 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 .
 ├── docker-compose.yml       # development stack (load balanced, see above)
 ├── configuration/
-│   ├── app_conf/          # PHP 8.6 dev image (Dockerfile, entrypoint.sh: locked release, then FPM)
+│   ├── app_conf/          # PHP 8.6 dev image (Dockerfile, entrypoint.sh, php/uploads.ini: env-driven limits)
 │   ├── fronted_conf/      # Node 24 dev image for the SPA
-│   ├── nginx/             # edge load balancer: API upstream + websocket upstream
+│   ├── nginx/templates/   # edge load balancer (API + websockets + /storage), rendered from NGINX_* on start
+│   ├── nginx/entrypoint.d/ # 05-ip-allowlist.sh: ALLOWED_IPS → allow / deny rules at start
 │   └── postgres/          # upgrade-major.sh (PostgreSQL major upgrades of the compose volume)
 ├── deploy/
 │   ├── docker/            # production images (PHP 8.6 Alpine app, static SPA on nginx)
@@ -361,53 +422,63 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 │   ├── app/
 │   │   ├── Authorization/       # roles, permission registry, cache, sync
 │   │   ├── Tenancy/             # tenant scope/context, themes, workspaces
+│   │   ├── Media/               # uploads: ImageProcessor (GD → WebP), MediaLibrary, MediaPruner, demo pictures
 │   │   ├── Services/            # Auth, Admin, Doctor, Marketplace, Chat
 │   │   ├── Mail/Branding/       # per-theme email brand + copy
 │   │   ├── Notifications/Auth/  # branded verify / reset emails
 │   │   ├── Events/Chat/         # broadcast events
 │   │   └── Http/                # controllers, requests, resources, middleware
-│   ├── config/            # permissions.php, tenancy.php, branding.php, reverb.php
+│   ├── config/            # permissions.php, tenancy.php, branding.php, reverb.php, media.php
 │   ├── database/          # migrations, factories, seeders (demo data)
 │   ├── lang/{en,el}/      # API + email wording
 │   ├── resources/views/mail/
 │   ├── routes/            # api.php, channels.php, web.php, console.php
 │   └── tests/Feature/     # Pest test suite
-└── vue3-frontend/src/
-    ├── api/               # typed HTTP client + endpoints
-    ├── stores/            # auth, user, access, preferences, theme, presence, chat
-    ├── services/          # theme, realtime (Echo)
-    ├── themes/doctor|marketplace/   # theme-specific pages
-    ├── views/             # auth, admin, chat, settings, errors
-    ├── components/        # shared + chat components
-    ├── config/            # navigation, editions (multi / standalone)
-    └── locales/           # en.json, el.json
+└── vue3-frontend/
+    ├── vite/              # ipAllowlist.ts: the dev server's client allow-list
+    └── src/
+        ├── api/           # typed HTTP client + endpoints (abortable list requests)
+        ├── stores/        # auth, user, access, preferences, theme, presence, chat, currency, uploads, roles
+        │   └── lists/     # defineListStore + users, patients, appointments, products, orders
+        ├── composables/   # useListTable (DataTable + URL), forms, notifications, payments
+        ├── services/      # theme, realtime (Echo)
+        ├── themes/doctor|marketplace/   # theme-specific pages
+        ├── views/         # auth, admin, chat, settings, errors
+        ├── components/    # shared + chat components
+        ├── config/        # navigation, editions (multi / standalone)
+        └── locales/       # en.json, el.json
 ```
 
 ---
 
 ## Scaling and Kubernetes
 
-The app is sized for workspaces with 100,000+ members. Measured on the compose stack with 100k seeded users (50k per workspace):
+The app is sized for workspaces with 100,000+ members. Measured on the compose stack with 200k seeded users (100k per workspace, each with a picture):
 
 | Query | Plan | Time |
 |---|---|---|
-| Team list, page 1 (`/admin/users`) | index scan `users_tenant_name_id_index` | 0.14 ms |
-| Team list, page 3,300 of 3,334 | same index, offset 49,485 | 25 ms |
-| Team list total (`COUNT(*)`) | index-only scan | 9 ms |
-| Search name / email `ILIKE '%…%'` | trigram GIN indexes (`pg_trgm`) | 10 ms |
+| Team list, page 1 (`/admin/users`) | index scan `users_tenant_name_id_index` | 0.2 ms |
+| Team list, last page (offset 99,990) | deferred join: ids by index-only scan, then 15 rows | 12 ms (was 226 ms: seq scan + on-disk sort) |
+| Team list total (`COUNT(*)`) | index-only scan, then cached in Redis | 12 ms once, then 0 |
+| Search name / email `ILIKE '%…%'` | trigram GIN indexes (`pg_trgm`) | 9 ms |
+| Role filter total (100k members) | parallel hash semi join, then cached in Redis | 39 ms once, then 0 |
+| Pictures of a page | one `IN (…)` on `media` | 0.05 ms |
+| "Is this picture still used?" (pruner) | `users_avatar_media_id_index` | 0.06 ms |
 | Chat directory page, any depth (`/chat/members`) | keyset (cursor) on the same index | 0.4–0.6 ms (was 122 ms) |
 
+End to end through nginx (warm, dev container without config caching), any Team page, including the last one, answers in 50–80 ms, of which ~45 ms is framework boot.
+
 - **Queries** read only the columns the resources render, ordered by `(name, id)` so pages never overlap when names repeat.
-- **Pagination**: offset pages with totals for the team table, cursor pages (`meta.next_cursor`, no `COUNT`) for the chat member directory, which loads as you scroll and searches on the server. Online members come from the presence channel.
+- **Pagination**: offset pages with totals for the team table (deferred join, so the last page costs about the same as the first; the total is cached in Redis per workspace and filter and invalidated when members are added, removed or renamed, or roles change), cursor pages (`meta.next_cursor`, no `COUNT`) for the chat member directory API (`/chat/members`). The chat page itself lists only who is online, from the presence channel, so opening a room costs no directory query.
 - **Redis** holds every piece of shared state, so any number of API and Reverb processes can run side by side.
-- **Seed test users**: `docker compose exec laravel-app php artisan users:bulk-seed 100000` (idempotent: reruns top up to N; refuses production without `--force`). Every seeded member's password is `password`.
+- **Seed test users**: `docker compose exec -u www-data laravel-app php artisan users:bulk-seed 100000` puts 100,000 members in **each** workspace (`--theme=doctor` for one), each with a picture from a pool of `--avatars=120` generated ones (`0` = no pictures). Idempotent: reruns top up to N and re-use the stored pictures; refuses production without `--force`. Planner statistics are refreshed right after the insert, so the set-based role and picture assignments stay linear. Every seeded member's password is `password`.
 
 **Kubernetes**: production images (`deploy/docker/`) and Kustomize manifests (`deploy/k8s/`) run the API, Reverb, workers, scheduler and SPA as separate, autoscaled, hardened workloads behind a Gateway API load balancer (Envoy Gateway), with Redis pub/sub between Reverb pods. See **[deploy/k8s/README.md](deploy/k8s/README.md)**; `deploy/k8s/scripts/kind-up.sh` brings it all up on a local kind cluster.
 
 ## Development
 
 ```bash
-# Backend tests (in-memory SQLite, never touches the real database): 169 tests
+# Backend tests (in-memory SQLite, never touches the real database): 206 tests
 docker compose exec -u www-data laravel-app php artisan test
 
 # Dependency audits
@@ -427,6 +498,12 @@ docker compose exec -u www-data laravel-app php artisan permissions:sync
 # Demo chat rooms and messages (idempotent)
 docker compose exec -u www-data laravel-app php artisan db:seed --class=ChatDemoSeeder
 
+# Demo pictures and bulk members on an existing database (idempotent: only fills what is missing)
+docker compose exec -u www-data laravel-app php artisan db:seed --class=DemoTenantSeeder
+
+# Delete pictures nothing uses any more (also hourly)
+docker compose exec -u www-data laravel-app php artisan media:prune
+
 # Logs (Laravel logs live in the laravel-app-data-logs volume)
 docker compose exec laravel-app tail -f storage/logs/laravel.log
 docker compose logs -f laravel-app queue scheduler reverb
@@ -445,20 +522,14 @@ docker compose logs -f laravel-app queue scheduler reverb
 | Image builds | Every build resolves from scratch and ignores any host lock file; production builds fail on known advisories (`composer audit`, `npm audit --audit-level=high`) |
 
 The version floors in `composer.json` / `package.json` are the versions this stack was tested with, so a fresh resolve never goes below them. To move to the newest allowed releases: delete the lock file and restart the container (`rm laravel-app/composer.lock && docker compose restart laravel-app queue scheduler reverb`), or rebuild the images with `--no-cache`. Two builds on different days can resolve different patch versions: run the test suite after a rebuild.
-- **Scheduled tasks** run in the `scheduler` service: `presence:close-stale` every 5 minutes, `exchange-rates:fetch` hourly and `passport:purge` daily.
-- **Queue:** the `queue` service works the Redis queue (mail, exchange-rate fetches and their retries). Chat events are broadcast immediately and don't use the queue. After changing job or mail code: `docker compose restart queue`.
+- **Scheduled tasks** run in the `scheduler` service: `presence:close-stale` every 5 minutes, `exchange-rates:fetch` and `media:prune` hourly, and `passport:purge` daily.
+- **Queue:** the `queue` workers (`QUEUE_REPLICAS`, default 2) work the Redis queue (mail, exchange-rate fetches and their retries, picture pruning); Redis hands each job to exactly one of them. Chat events are broadcast immediately and don't use the queue. After changing job or mail code: `docker compose restart queue`.
 - **When to restart Reverb:** only after changing `config/reverb.php` or the `REVERB_*` values (`docker compose restart reverb`).
 
 ---
 
 ## Notes
 
-<<<<<<< HEAD
-- **Guzzle stays on 7.x.** Laravel Reverb 1.x requires `guzzlehttp/psr7 ^2`; move back to Guzzle 8 once a Reverb release supports psr7 3.
-- **Before going to production:** set `APP_ENV=production`, use your own Reverb keys, restrict `REVERB_ALLOWED_ORIGINS`, put a password on Redis, serve everything over HTTPS (`REVERB_PUBLIC_SCHEME=https`), and review `composer audit`.
-- **Never commit the `.env` files:** they hold the database password, the Reverb secret and SMTP credentials.
-- Used opus 5.5.
-=======
 - **Reverb on PHP 8.6.** PHP 8.6 made `unserialize('')` emit a warning, and Reverb (1.14.0, and its main branch) unserializes a missing field on the metrics messages its nodes exchange. Laravel turns the warning into an exception, so with several Reverb nodes presence channels broke (no roster across nodes, members dropped right after joining). `app/Reverb/PubSubIncomingMessageHandler.php` fixes it without touching `vendor/`; `tests/Feature/RealtimeScalingTest.php` starts failing on purpose once Reverb fixes it upstream, which is the signal to delete the override.
 - **Redis client: predis.** PHP 8.6 images no longer ship PECL, and no stable phpredis release builds on PHP 8.6 yet (6.3.0 fails, 6.4.0 is a release candidate), so Laravel talks to Redis through `predis/predis`. When phpredis 6.4.0 is stable it can come back: `pie install phpredis/phpredis:^6.4` in both Dockerfiles and `REDIS_CLIENT=phpredis`.
 - **PHP extensions** are built with [PIE](https://github.com/php/pie) (`ev`) and from the PHP sources (`mbstring`, which PHP 8.6 images no longer include). PIE downloads from GitHub; if a build hits GitHub's anonymous rate limit, pass `--secret id=github_token,env=GITHUB_TOKEN`.

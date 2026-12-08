@@ -10,23 +10,11 @@
       <div class="table-toolbar">
         <IconField>
           <InputIcon class="pi pi-search" />
-          <InputText v-model="list.filters.search" :placeholder="t('doctor.patients.search')" @input="debouncedSearch" />
+          <InputText v-model="patients.filters.search" :placeholder="t('doctor.patients.search')" :aria-label="t('doctor.patients.search')" maxlength="100" @input="table.applyDebounced" />
         </IconField>
       </div>
 
-      <DataTable
-        lazy
-        paginator
-        :value="list.items.value"
-        :totalRecords="list.total.value"
-        :rows="list.rows.value"
-        :first="(list.page.value - 1) * list.rows.value"
-        :loading="list.loading.value"
-        :rowsPerPageOptions="[15, 30, 50]"
-        dataKey="id"
-        stripedRows
-        @page="list.onPage"
-      >
+      <DataTable v-bind="table.bindings.value" stripedRows @page="table.onPage">
         <template #empty>{{ t('common.noResults') }}</template>
         <Column field="full_name" :header="t('auth.name')" />
         <Column :header="t('doctor.patients.dateOfBirth')">
@@ -89,7 +77,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirm } from 'primevue/useconfirm'
 import Button from 'primevue/button'
@@ -104,8 +92,8 @@ import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
-import { patientsApi } from '../../api'
-import { usePaginatedList } from '../../composables/usePaginatedList'
+import { usePatientsStore } from '../../stores'
+import { useListTable } from '../../composables/useListTable'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import { dateToIsoDay, wallTimeToDate } from '../../helpers/timezone'
@@ -115,14 +103,8 @@ const { t } = useI18n()
 const confirm = useConfirm()
 const notify = useNotify()
 const errors = useFormErrors()
-const list = usePaginatedList(patientsApi.list, { search: '' })
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function debouncedSearch() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void list.search(), 300)
-}
-onUnmounted(() => clearTimeout(searchTimer))
+const patients = usePatientsStore()
+const table = useListTable(patients)
 
 const genderOptions = computed(() => (['female', 'male', 'other'] as const).map((g) => ({ value: g, label: t(`doctor.patients.genders.${g}`) })))
 
@@ -175,11 +157,10 @@ async function save() {
     notes: form.notes || null
   }
   try {
-    if (editing.value) await patientsApi.update(editing.value.id, payload)
-    else await patientsApi.create(payload)
+    if (editing.value) await patients.update(editing.value.id, payload)
+    else await patients.create(payload)
     notify.success(t('common.saved'))
     dialogOpen.value = false
-    await list.load()
   } catch (err) {
     if (!errors.capture(err)) notify.error(err)
   } finally {
@@ -196,9 +177,8 @@ function confirmDelete(patient: Patient) {
     acceptProps: { label: t('common.delete'), severity: 'danger' },
     accept: async () => {
       try {
-        await patientsApi.remove(patient.id)
+        await patients.remove(patient.id)
         notify.success(t('common.deleted'))
-        await list.load()
       } catch (err) {
         notify.error(err)
       }
@@ -206,5 +186,5 @@ function confirmDelete(patient: Patient) {
   })
 }
 
-onMounted(list.load)
+onMounted(() => void table.load())
 </script>

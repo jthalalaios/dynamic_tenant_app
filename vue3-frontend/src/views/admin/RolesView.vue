@@ -8,9 +8,9 @@
 
     <div class="roles-layout">
       <BaseCard padding="sm" class="roles-list">
-        <Skeleton v-if="loading" height="12rem" />
+        <Skeleton v-if="!roles.loaded && roles.loading" height="12rem" />
         <ul v-else>
-          <li v-for="role in roles" :key="role.id">
+          <li v-for="role in roles.items" :key="role.id">
             <button :class="['role-item', { 'role-item--active': selected?.id === role.id }]" @click="select(role)">
               <span class="role-item__name">
                 {{ role.name }}
@@ -47,7 +47,7 @@
           <h3 class="matrix-title">{{ t('admin.roles.permissions') }}</h3>
           <Message v-if="form.is_admin" severity="info" :closable="false">{{ t('admin.roles.adminHasAll') }}</Message>
           <div v-else class="matrix">
-            <fieldset v-for="group in permissionGroups" :key="group.group" class="matrix-group">
+            <fieldset v-for="group in roles.permissionGroups" :key="group.group" class="matrix-group">
               <legend>
                 <Checkbox
                   :inputId="`group-${group.group}`"
@@ -104,8 +104,7 @@ import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
-import { permissionsApi, rolesApi } from '../../api'
-import { useAccessStore, useAuthStore } from '../../stores'
+import { useAccessStore, useAuthStore, useRolesStore } from '../../stores'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import type { PermissionGroup, Role } from '../../types/models'
@@ -117,9 +116,7 @@ const errors = useFormErrors()
 const auth = useAuthStore()
 const access = useAccessStore()
 
-const roles = ref<Role[]>([])
-const permissionGroups = ref<PermissionGroup[]>([])
-const loading = ref(true)
+const roles = useRolesStore()
 const saving = ref(false)
 const selected = ref<Role | null>(null)
 const creating = ref(false)
@@ -154,12 +151,11 @@ function startCreate() {
   Object.assign(form, { name: '', description: '', is_admin: false, permissions: [] })
 }
 
-async function loadRoles() {
-  roles.value = await rolesApi.all()
-  if (selected.value) {
-    const fresh = roles.value.find((r) => r.id === selected.value?.id)
-    fresh ? select(fresh) : (selected.value = null)
-  }
+/** After a change: show the selected role's stored state (or drop it if it is gone) */
+function reselect(id: number | null) {
+  const fresh = id === null ? undefined : roles.byId.get(id)
+  if (fresh) select(fresh)
+  else selected.value = null
 }
 
 async function save() {
@@ -173,10 +169,9 @@ async function save() {
     permissions: form.is_admin ? [] : form.permissions
   }
   try {
-    const role = selected.value ? await rolesApi.update(selected.value.id, payload) : await rolesApi.create(payload)
+    const role = selected.value ? await roles.update(selected.value.id, payload) : await roles.create(payload)
     creating.value = false
-    selected.value = role
-    await loadRoles()
+    reselect(role.id)
     // The signed-in user's own grants may have changed
     await auth.refreshSession()
     notify.success(t('common.saved'))
@@ -196,9 +191,8 @@ function confirmDelete(role: Role) {
     acceptProps: { label: t('common.delete'), severity: 'danger' },
     accept: async () => {
       try {
-        await rolesApi.remove(role.id)
-        selected.value = null
-        await loadRoles()
+        await roles.remove(role.id)
+        reselect(null)
         await auth.refreshSession()
         notify.success(t('common.deleted'))
       } catch (err) {
@@ -210,12 +204,10 @@ function confirmDelete(role: Role) {
 
 onMounted(async () => {
   try {
-    const [, groups] = await Promise.all([loadRoles(), permissionsApi.grouped()])
-    permissionGroups.value = groups
+    // Always fresh here: member counts and grants may have changed since the store last loaded
+    await Promise.all([roles.refresh(), roles.ensurePermissionGroups()])
   } catch (err) {
     notify.error(err)
-  } finally {
-    loading.value = false
   }
 })
 </script>

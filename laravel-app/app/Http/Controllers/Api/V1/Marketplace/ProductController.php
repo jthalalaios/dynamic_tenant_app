@@ -25,6 +25,7 @@ class ProductController extends Controller implements HasMiddleware
     public function index(Request $request): AnonymousResourceCollection
     {
         $products = Product::query()
+            ->with('image')
             ->when($request->string('search')->trim()->value(), fn ($q, string $term) => $q->where(
                 fn ($q) => $q->whereLike('name', "%{$term}%")->orWhereLike('sku', "%{$term}%")
             ))

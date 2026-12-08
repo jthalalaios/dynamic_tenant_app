@@ -11,25 +11,13 @@
         <div class="table-toolbar__filters">
           <IconField>
             <InputIcon class="pi pi-search" />
-            <InputText v-model="list.filters.search" :placeholder="t('marketplace.orders.search')" @input="debouncedSearch" />
+            <InputText v-model="orders.filters.search" :placeholder="t('marketplace.orders.search')" :aria-label="t('marketplace.orders.search')" maxlength="100" @input="table.applyDebounced" />
           </IconField>
-          <Select v-model="list.filters.status" :options="statusOptions" optionLabel="label" optionValue="value" showClear :placeholder="t('doctor.appointments.anyStatus')" @change="list.search()" />
+          <Select v-model="orders.filters.status" :options="statusOptions" optionLabel="label" optionValue="value" showClear :placeholder="t('doctor.appointments.anyStatus')" @change="table.apply" />
         </div>
       </div>
 
-      <DataTable
-        lazy
-        paginator
-        :value="list.items.value"
-        :totalRecords="list.total.value"
-        :rows="list.rows.value"
-        :first="(list.page.value - 1) * list.rows.value"
-        :loading="list.loading.value"
-        :rowsPerPageOptions="[15, 30, 50]"
-        dataKey="id"
-        stripedRows
-        @page="list.onPage"
-      >
+      <DataTable v-bind="table.bindings.value" stripedRows @page="table.onPage">
         <template #empty>{{ t('common.noResults') }}</template>
         <Column field="number" :header="t('marketplace.orders.number')" />
         <Column :header="t('marketplace.orders.placedAt')">
@@ -154,7 +142,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useConfirm } from 'primevue/useconfirm'
@@ -173,10 +161,10 @@ import StatusTag from '../../components/shared/StatusTag.vue'
 import MoneyAmount from '../../components/shared/MoneyAmount.vue'
 import CurrencySelector from '../../components/shared/CurrencySelector.vue'
 import PaymentDialog from '../../components/shared/PaymentDialog.vue'
-import { useCurrencyStore, useUserStore } from '../../stores'
+import { useCurrencyStore, useOrdersStore, useUserStore } from '../../stores'
 import { usePayments } from '../../composables/usePayments'
 import { ordersApi, productsApi } from '../../api'
-import { usePaginatedList } from '../../composables/usePaginatedList'
+import { useListTable } from '../../composables/useListTable'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import { useFormatters } from '../../composables/useFormatters'
@@ -189,19 +177,13 @@ const notify = useNotify()
 const confirm = useConfirm()
 const errors = useFormErrors()
 const fmt = useFormatters()
-const list = usePaginatedList(ordersApi.list, { search: '', status: '' as OrderStatus | '' })
+const orders = useOrdersStore()
+const table = useListTable(orders)
 const user = useUserStore()
 const currencies = useCurrencyStore()
 
 const STATUSES: OrderStatus[] = ['pending', 'paid', 'shipped', 'delivered', 'cancelled']
 const statusOptions = computed(() => STATUSES.map((s) => ({ value: s, label: t(`status.order.${s}`) })))
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function debouncedSearch() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void list.search(), 300)
-}
-onUnmounted(() => clearTimeout(searchTimer))
 
 /** Look of each next-status action: forward steps are filled, cancelling is a quiet outline */
 const TRANSITION_STYLE: Record<OrderStatus, { icon: string; severity: 'success' | 'info' | 'warn' | 'danger' | 'secondary' }> = {
@@ -222,8 +204,7 @@ const busyKey = ref<string | null>(null)
 async function setStatus(order: Order, status: OrderStatus) {
   busyKey.value = `${order.id}:${status}`
   try {
-    await ordersApi.setStatus(order.id, status)
-    await list.load()
+    orders.upsert(await ordersApi.setStatus(order.id, status))
   } catch (err) {
     notify.error(err)
   } finally {
@@ -307,7 +288,8 @@ async function save() {
     })
     notify.success(t('marketplace.orders.placed', { number: order.number }))
     dialogOpen.value = false
-    await list.load()
+    // Newest first: back to page 1, where the new order is
+    await table.goTo(1)
   } catch (err) {
     if (!errors.capture(err)) notify.error(err)
   } finally {
@@ -316,7 +298,7 @@ async function save() {
 }
 
 // --- card payment -----------------------------------------------------------
-const payments = usePayments(() => list.load())
+const payments = usePayments(() => table.reload())
 const paying = ref<Order | null>(null)
 const payOpen = ref(false)
 const payLoading = ref(false)
@@ -335,11 +317,13 @@ async function pay(currency: string) {
   payLoading.value = false
 }
 
-onMounted(async () => {
-  await list.load()
+onMounted(() => {
+  void table.load()
+  // Deep link from the dashboard's "New order" button: open the dialog, then drop the flag
   if (route.query.new === '1') {
     void openCreate()
-    void router.replace({ query: {} })
+    const { new: _new, ...rest } = route.query
+    void router.replace({ query: rest })
   }
 })
 </script>

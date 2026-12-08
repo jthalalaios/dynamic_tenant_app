@@ -17,3 +17,6 @@ Schedule::command('passport:purge')->daily()->onOneServer();
 // Exchange rates against the base currency (EUR). Failed fetches retry on the queue after
 // 1 minute, 1 hour, 2 hours, then daily (config/currency.php), see App\Jobs\FetchExchangeRates
 Schedule::job(new FetchExchangeRates)->hourly()->onOneServer()->name('exchange-rates:fetch');
+
+// Images nothing references any more (replaced avatars, deleted members), after the grace period
+Schedule::command('media:prune')->hourly()->withoutOverlapping()->onOneServer();

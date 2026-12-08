@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { detectLocale, intlLocale, isSupportedLocale, loadLocale, type LocaleCode } from '../helpers/language'
 import { detectTimezone, isValidTimezone } from '../helpers/timezone'
 import { storage } from '../helpers/storage'
+import { invalidateListStores } from './lists/defineListStore'
 
 const TZ_KEY = 'timezone'
 const CURRENCY_KEY = 'currency'
@@ -35,6 +36,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
 
   function setTimezone(tz: string): void {
     if (!isValidTimezone(tz)) return
+    // The API renders wall times in this zone: cached tables must be refetched
+    if (tz !== timezone.value) invalidateListStores()
     timezone.value = tz
     storage.set(TZ_KEY, tz)
   }

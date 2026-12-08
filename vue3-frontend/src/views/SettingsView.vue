@@ -6,6 +6,10 @@
       <BaseCard padding="lg">
         <template #header><strong>{{ t('settings.profile') }}</strong></template>
         <form class="dialog-form" @submit.prevent="saveProfile" novalidate>
+          <div v-if="user.user" class="field field--full">
+            <label>{{ t('settings.picture') }}</label>
+            <ImageUploader :current="user.user.avatar" collection="avatar" previewVariant="md" :upload="uploadAvatar" :remove="removeAvatar" />
+          </div>
           <div class="field field--full">
             <label for="s_name">{{ t('auth.name') }}</label>
             <InputText id="s_name" v-model="name" :invalid="!!profileErrors.first('name')" fluid />
@@ -81,7 +85,8 @@ import BaseCard from '../components/shared/cards/BaseCard.vue'
 import PageHeader from '../components/shared/PageHeader.vue'
 import TimezoneSelector from '../components/shared/TimezoneSelector.vue'
 import CurrencySelector from '../components/shared/CurrencySelector.vue'
-import { authApi } from '../api'
+import ImageUploader from '../components/shared/ImageUploader.vue'
+import { authApi, type UploadOptions } from '../api'
 import { useAuthStore, usePreferencesStore, useUserStore } from '../stores'
 import { SUPPORTED_LOCALES } from '../helpers/language'
 import { toMinor } from '../helpers/money'
@@ -119,6 +124,17 @@ async function saveProfile() {
   } finally {
     savingProfile.value = false
   }
+}
+
+// The API answers with the session: the navbar picks the new picture up at once
+async function uploadAvatar(file: File, options: UploadOptions) {
+  await auth.applySession(await authApi.uploadAvatar(file, options))
+  notify.success(t('uploads.saved'))
+}
+
+async function removeAvatar() {
+  await auth.applySession(await authApi.removeAvatar())
+  notify.success(t('uploads.removed'))
 }
 
 const currentPassword = ref('')

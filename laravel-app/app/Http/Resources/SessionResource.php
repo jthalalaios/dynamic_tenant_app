@@ -26,6 +26,7 @@ class SessionResource extends JsonResource
                 'locale' => $this->locale,
                 // Own choice only (null = the workspace's); the effective one is in `preferences`
                 'currency' => $this->currency,
+                'avatar' => MediaResource::forRelation($this, 'avatar'),
                 'last_login_at' => to_user_timezone($this->last_login_at),
                 'email_verified_at' => to_user_timezone($this->email_verified_at),
                 // True while the app's features are locked behind email verification

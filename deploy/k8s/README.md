@@ -12,7 +12,8 @@ deploy/
     ├── base/                  the app (portable: any Gateway API implementation)
     ├── components/
     │   ├── datastores/        in-cluster PostgreSQL 19 + Redis 8.12 (local / staging only)
-    │   └── envoy-gateway/     edge hardening for Envoy Gateway
+    │   ├── envoy-gateway/     edge hardening for Envoy Gateway
+    │   └── ip-allowlist/      client IP allow-list at the edge (SecurityPolicy)
     ├── overlays/
     │   ├── local/             kind: everything in the cluster, http://localhost:8088
     │   └── production/        TLS, managed datastores, registry images (template)
@@ -26,12 +27,12 @@ deploy/
 ```mermaid
 flowchart LR
     U["Browsers"] -->|"HTTPS / WSS"| LB["Cloud load balancer<br/>(Service type LoadBalancer)"]
-    LB --> GW["Envoy Gateway<br/>Gateway API"]
+    LB --> GW["Envoy Gateway<br/>Gateway API<br/>IP allow-list"]
     GW -->|"/api"| API["api ×2..10<br/>nginx + PHP-FPM"]
     GW -->|"/app (websocket)"| RV["reverb ×2..6"]
     GW -->|"/"| FE["frontend ×2<br/>static SPA"]
     API -->|"publish event"| RVS["reverb Service"]
-    WK["worker ×1..5"] -->|"publish event"| RVS
+    WK["worker ×2..6"] -->|"publish event"| RVS
     RVS --> RV
     RV <-->|"pub/sub + presence"| R[("Redis")]
     API --> R
@@ -50,6 +51,7 @@ flowchart LR
 | Websocket scale-out | `REVERB_SCALING_ENABLED=true`: every Reverb pod publishes to Redis and delivers what the others publish. Presence rosters are gathered from all pods (verified end to end on PHP 8.6 / Reverb 1.14, with the app's pub/sub handler fix: `app/Reverb/PubSubIncomingMessageHandler.php`). **No sticky sessions needed**: any pod can hold any socket. |
 | Reverb capacity | `ext-ev` (epoll) is in the image; PHP's default `stream_select` stops at 1,024 sockets. The pod raises its `nofile` soft limit, which containerd 2.x sets to 1,024. |
 | Migrations with N replicas | Init container `php artisan app:deploy`, serialized by a Redis lock: one pod migrates, the rest wait, then find nothing to do. The users indexes are built `CONCURRENTLY` (no write lock on a live table). |
+| Queue workers | At least two (HPA 2..6, spread across nodes, PDB `maxUnavailable: 1`): a node drain or one slow job never stops the queue. Redis hands each job to exactly one worker. |
 | Scheduler | One replica (`Recreate`), and every task is `onOneServer()`, so overlapping pods never double-run a job. |
 | Shared state | Cache, rate limits, ACL snapshots, locks, queue and sessions all live in Redis, so the API is stateless and scales freely. |
 | Redis client | `predis/predis` (`REDIS_CLIENT=predis`). No stable phpredis release builds on PHP 8.6 yet (6.3.0 fails, 6.4.0 is an RC). Reverb's pub/sub uses its own async client either way. |
@@ -71,11 +73,46 @@ flowchart LR
   publicly and is signed with `REVERB_APP_SECRET`.
 - **Edge** (Envoy): headers with underscores rejected (smuggling), escaped-slash normalisation,
   10s to send a request (slowloris), connection cap. In production: TLS, HTTP→HTTPS redirect, HSTS.
+- **Client IP allow-list** at the gateway: only loopback and the listed addresses reach the app
+  ([below](#ip-allow-list)).
 - **API pod**: nginx executes only `public/index.php` (front controller), and `HTTP_PROXY` is
   stripped (httpoxy). **SPA**: strict CSP (`script-src 'self'`), `frame-ancestors 'none'`,
   nosniff, COOP.
 - **Secrets** never live in git: `generate-secrets.sh` writes git-ignored files for local; in
   production the `app-secrets` Secret comes from your secret manager (External Secrets).
+
+## IP allow-list
+
+`components/ip-allowlist` adds an Envoy Gateway `SecurityPolicy` (`workspace-allowlist`): requests
+from addresses not on the list get `403` from Envoy, before any pod sees them. Both overlays
+include it:
+
+| Overlay | Allowed | Why |
+|---|---|---|
+| `local` | `127.0.0.1/32`, `::1/128` | `kubectl port-forward` connects from inside the Envoy pod, i.e. from loopback: only this machine |
+| `production` | loopback + `203.0.113.10/32` (placeholder) | Replace with your offices' / VPN egress addresses |
+
+Set your list in the overlay's patch (single hosts `/32`, IPv6 `/128`):
+
+```yaml
+patches:
+  - target: { kind: SecurityPolicy, name: workspace-allowlist }
+    patch: |-
+      - op: replace
+        path: /spec/authorization/rules/0/principal/clientCIDRs
+        value: ["127.0.0.1/32", "::1/128", "198.51.100.0/24"]
+```
+
+- **Which address counts.** The one the `envoy-gateway` component's `ClientTrafficPolicy`
+  detects: with the LoadBalancer Service on `externalTrafficPolicy: Local`, the real client. Behind
+  a CDN or another L7 proxy, raise `numTrustedHops` first, or every request would come "from" the
+  proxy and the list would allow all or nothing.
+- **Scope.** The policy targets the app's HTTPRoute, not the whole Gateway: cert-manager's ACME
+  HTTP-01 challenge routes and the HTTP→HTTPS redirect stay reachable, so certificates still renew.
+  Kubelet probes go to the pods directly and are not affected.
+- **A public app:** remove the component from the overlay.
+- The compose stack applies the same rule with `ALLOWED_IPS` (nginx and the Vite dev servers): see
+  the [root README](../../README.md#network-access-ip-allow-list).
 
 ## Local cluster (kind)
 
@@ -92,13 +129,6 @@ kubectl -n workspace exec deploy/api -c php -- php artisan users:bulk-seed 10000
 
 HPAs need [metrics-server](https://github.com/kubernetes-sigs/metrics-server). Without it they
 keep the minimum replicas.
-
-**Upgrading from PostgreSQL 18.** The in-cluster `postgres` StatefulSet runs 19. A volume created
-by 18 is refused on purpose ("there appears to be PostgreSQL data in …"): major versions do not
-share a data format. For a local cluster with throwaway data, delete the claim
-(`kubectl -n workspace delete pvc data-postgres-0`) and rerun `kind-up.sh`; otherwise dump with
-the old image and restore into 19 (`pg_dump -Fc` / `pg_restore --no-owner`), as
-`configuration/postgres/upgrade-major.sh` does for compose.
 
 ## Production
 
@@ -124,7 +154,7 @@ backwards compatible (expand, deploy, then contract in a later release).
 ## Capacity notes
 
 - **PostgreSQL connections**: each API pod holds up to `PHP_FPM_MAX_CHILDREN` (16). At the HPA
-  maximums that's 10 × 16 + workers ≈ 166, under the in-cluster `max_connections=250`. Raise
+  maximums that's 10 × 16 + 6 workers + the scheduler ≈ 167, under the in-cluster `max_connections=250`. Raise
   replicas beyond that only with a pooler (PgBouncer, or RDS Proxy).
 - **FPM sizing**: static pool, ~50 MiB per worker. Change `PHP_FPM_MAX_CHILDREN` together with
   the php container's memory limit (1 GiB).

@@ -24,8 +24,9 @@ export function useNotify() {
   /** Shows the most useful message from any thrown value */
   function error(err: unknown, fallback = t('errors.generic')): void {
     const apiError = err instanceof ApiError ? err : ApiError.from(err)
-    // 401s are handled globally (redirect to sign-in); don't stack a toast on top
-    if (apiError.status === 401) return
+    // 401s are handled globally (redirect to sign-in); don't stack a toast on top. A canceled
+    // request was superseded on purpose
+    if (apiError.status === 401 || apiError.isCanceled) return
 
     const detail = apiError.isNetworkError
       ? t('errors.network')
