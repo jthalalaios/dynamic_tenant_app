@@ -2,6 +2,7 @@
 
 use App\Enums\TenantType;
 use App\Models\Patient;
+use App\Models\Permission;
 use App\Models\Role;
 
 beforeEach(function () {
@@ -91,6 +92,54 @@ it('never leaves a tenant without an administrator', function () {
 
     $this->actingAsUser($this->admin)->deleteJson("/api/v1/admin/users/{$this->admin->id}")
         ->assertJsonPath('code', 'self_deletion');
+});
+
+it('lets an administrator step down while another one remains', function () {
+    $second = $this->createUser($this->clinic, 'admin');
+    $doctorRole = Role::query()->where('tenant_id', $this->clinic->id)->where('slug', 'doctor')->value('id');
+
+    // The "another admin remains" path: on PostgreSQL this used to be `count(*) FOR UPDATE`, an error
+    $this->actingAsUser($this->admin)
+        ->patchJson("/api/v1/admin/users/{$second->id}", ['role_ids' => [$doctorRole]])
+        ->assertOk();
+
+    // Now the only one: neither demotion nor deactivation by someone else is allowed
+    $this->actingAsUser($this->admin)
+        ->patchJson("/api/v1/admin/users/{$this->admin->id}", ['role_ids' => [$doctorRole]])
+        ->assertJsonPath('code', 'last_admin');
+    expect($this->admin->fresh()->roles()->where('slug', 'admin')->exists())->toBeTrue();
+});
+
+it('never lets the last administrator be deactivated or deleted by a team manager', function () {
+    // Not an administrator, but allowed to manage members
+    $managers = Role::query()->create(['tenant_id' => $this->clinic->id, 'name' => 'Managers', 'slug' => 'managers']);
+    $managers->permissions()->sync(Permission::query()->whereIn('name', ['users.view', 'users.update', 'users.delete'])->pluck('id'));
+    $manager = $this->createUser($this->clinic, 'managers');
+
+    $this->actingAsUser($manager)
+        ->patchJson("/api/v1/admin/users/{$this->admin->id}", ['is_active' => false])
+        ->assertJsonPath('code', 'last_admin');
+    $this->actingAsUser($manager)->deleteJson("/api/v1/admin/users/{$this->admin->id}")
+        ->assertJsonPath('code', 'last_admin');
+
+    expect($this->admin->fresh()->is_active)->toBeTrue();
+});
+
+it('never lets an admin role take the last administrator with it', function () {
+    $custom = Role::query()->create(['tenant_id' => $this->clinic->id, 'name' => 'Owners', 'slug' => 'owners', 'is_admin' => true]);
+    $owner = $this->createUser($this->clinic, 'owners');
+    // The system admin role loses its only member: administration now rests on the custom role
+    $this->admin->syncRoles([Role::query()->where('tenant_id', $this->clinic->id)->where('slug', 'doctor')->value('id')]);
+
+    $this->actingAsUser($owner)->patchJson("/api/v1/admin/roles/{$custom->id}", ['is_admin' => false])
+        ->assertJsonPath('code', 'last_admin');
+    $this->actingAsUser($owner)->deleteJson("/api/v1/admin/roles/{$custom->id}")
+        ->assertJsonPath('code', 'last_admin');
+    expect($custom->fresh()->is_admin)->toBeTrue();
+
+    // With an administrator through the system role again, the custom role may go
+    $this->admin->syncRoles([Role::query()->where('tenant_id', $this->clinic->id)->where('slug', 'admin')->value('id')]);
+    $this->actingAsUser($owner)->deleteJson("/api/v1/admin/roles/{$custom->id}")->assertNoContent();
 });
 
 it('lets an administrator who is also a doctor hold both roles', function () {

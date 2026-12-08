@@ -6,6 +6,8 @@ import type { Session, TokenResponse } from '../types/models'
 import { useAccessStore } from './access'
 import { usePreferencesStore } from './preferences'
 import { usePresenceStore } from './presence'
+import { useRolesStore } from './roles'
+import { resetListStores } from './lists'
 import { useThemeStore } from './theme'
 import { useUserStore } from './user'
 
@@ -33,6 +35,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function applySession(session: Session): Promise<void> {
+    // Another account (or workspace) signing in on this tab must never see the previous one's data
+    const previous = useUserStore().user
+    if (previous && previous.id !== session.user.id) clearCachedData()
     useUserStore().setProfile(session.user, session.tenant)
     useAccessStore().setAccess(session.access)
     useThemeStore().lockTo(session.tenant.type)
@@ -96,6 +101,13 @@ export const useAuthStore = defineStore('auth', () => {
     useAccessStore().reset()
     usePresenceStore().reset()
     useThemeStore().unlock()
+    clearCachedData()
+  }
+
+  /** Workspace data cached for the tables (pages, filters, roles) */
+  function clearCachedData(): void {
+    resetListStores()
+    useRolesStore().reset()
   }
 
   return { token, expiresAt, ready, isAuthenticated, login, register, logout, bootstrap, refreshSession, applySession, clearSession }

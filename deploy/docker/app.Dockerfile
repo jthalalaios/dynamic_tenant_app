@@ -30,6 +30,7 @@ FROM ${PHP_IMAGE} AS php-base
 # shared libraries the compiled extensions link against (the docker-library Alpine pattern).
 #   mbstring  required by Laravel; no longer compiled into the PHP 8.6 base images
 #   ev        epoll event loop for Reverb (stream_select stops at 1024 sockets), built by PIE
+#   gd, exif  uploaded images: decode, auto-orient, resize and re-encode to WebP
 # Redis is spoken by predis/predis (REDIS_CLIENT=predis): no stable phpredis release builds on
 # PHP 8.6 yet (6.3.0 fails, 6.4.0 is an RC). PIE fetches sources from GitHub; if rate limited,
 # build with `--secret id=github_token,env=GITHUB_TOKEN`.
@@ -37,8 +38,10 @@ COPY --from=pie /pie /usr/local/bin/pie
 RUN --mount=type=secret,id=github_token,required=false \
     set -eux; \
     if [ -s /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi; \
-    apk add --no-cache --virtual .build-deps $PHPIZE_DEPS oniguruma-dev postgresql-dev icu-dev libzip-dev linux-headers git unzip; \
-    docker-php-ext-install -j"$(nproc)" mbstring pdo_pgsql bcmath intl pcntl zip; \
+    apk add --no-cache --virtual .build-deps $PHPIZE_DEPS oniguruma-dev postgresql-dev icu-dev libzip-dev linux-headers git unzip \
+        libjpeg-turbo-dev libpng-dev libwebp-dev; \
+    docker-php-ext-configure gd --with-jpeg --with-webp; \
+    docker-php-ext-install -j"$(nproc)" mbstring pdo_pgsql bcmath intl pcntl zip gd exif; \
     pie install --no-interaction osmanov/pecl-ev:^1.3; \
     rm -rf /root/.pie /root/.cache /usr/local/bin/pie; \
     runDeps="$( \
@@ -50,7 +53,8 @@ RUN --mount=type=secret,id=github_token,required=false \
     # fcgi (cgi-fcgi): lets the liveness probe ask PHP-FPM itself for /fpm-ping
     apk add --no-cache $runDeps icu-data-full fcgi; \
     apk del --no-network .build-deps; \
-    for ext in mbstring pdo_pgsql bcmath intl pcntl zip ev; do php -m | grep -qix "$ext"; done; \
+    for ext in mbstring pdo_pgsql bcmath intl pcntl zip gd exif ev; do php -m | grep -qix "$ext"; done; \
+    php -r 'foreach (["imagecreatefromjpeg", "imagecreatefrompng", "imagecreatefromwebp", "imagecreatefromgif", "imagewebp"] as $f) { if (! function_exists($f)) { fwrite(STDERR, "gd lacks $f\n"); exit(1); } }'; \
     # an extension that fails to load is only a startup warning: fail the build on it
     if php -m 2>&1 | grep -qi 'warning'; then php -m; exit 1; fi; \
     php -r 'exit(\IntlDateFormatter::create("el_GR", 1, 0)->format(0) === \IntlDateFormatter::create("en_US", 1, 0)->format(0) ? 1 : 0);'

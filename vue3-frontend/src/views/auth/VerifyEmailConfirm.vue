@@ -27,6 +27,7 @@ import AuthCard from '../../components/shared/AuthCard.vue'
 import { ApiError, authApi } from '../../api'
 import { useAuthStore } from '../../stores'
 import { broadcastAuthSignal } from '../../helpers/authSignals'
+import { LANDING_PATH } from '../../config/navigation'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -71,8 +72,9 @@ onMounted(async () => {
 })
 
 function proceed() {
-  // The guard sends signed-in users to their landing page
-  void router.replace(auth.isAuthenticated ? '/' : { name: 'signin' })
+  // Signed in here: straight to home with the full menu (the session was refreshed above, so it
+  // is verified). Opened in another browser: sign in first; that also lands on home
+  void router.replace(auth.isAuthenticated ? LANDING_PATH : { name: 'signin' })
 }
 </script>
 

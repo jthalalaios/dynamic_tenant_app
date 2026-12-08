@@ -31,7 +31,7 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import AuthCard from '../../components/shared/AuthCard.vue'
 import { useAccessStore, useAuthStore } from '../../stores'
-import { homePathFor } from '../../config/navigation'
+import { landingRoute } from '../../config/navigation'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import type { TenantType } from '../../types/models'
@@ -66,7 +66,8 @@ async function onSubmit() {
   form.clear()
   try {
     const session = await auth.login({ email: email.value, password: password.value })
-    await router.replace(safeRedirect(route.query.redirect, session.tenant.type) ?? homePathFor(session.tenant.type, access.can))
+    // Where the guest was headed (when this account may open it), otherwise home
+    await router.replace(safeRedirect(route.query.redirect, session.tenant.type) ?? landingRoute(session.user.must_verify_email === true))
   } catch (err) {
     if (!form.capture(err)) notify.error(err, t('auth.loginFailed'))
   } finally {

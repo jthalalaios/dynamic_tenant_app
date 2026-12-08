@@ -13,6 +13,19 @@ resources:
 components:
   - ../../components/datastores
   - ../../components/envoy-gateway
+  # Only this machine (port-forward arrives from loopback); add addresses to the list below
+  - ../../components/ip-allowlist
+
+patches:
+  - target:
+      kind: SecurityPolicy
+      name: workspace-allowlist
+    patch: |-
+      - op: replace
+        path: /spec/authorization/rules/0/principal/clientCIDRs
+        value:
+          - 127.0.0.1/32
+          - ::1/128
 
 configMapGenerator:
   - name: app-config
@@ -26,6 +39,10 @@ configMapGenerator:
       - REVERB_ALLOWED_ORIGINS=localhost
       # Public key, baked into the frontend image by scripts/kind-up.sh
       - REVERB_APP_KEY=workspace-local-key
+      # No object storage in kind: pictures go to the pod's own disk (lost on restart, not shared
+      # between API pods, and /storage is not routed by the gateway). Fine for trying the API;
+      # point MEDIA_DISK at an S3-compatible store (e.g. MinIO) to see pictures in the browser
+      - MEDIA_DISK=public
       # No SMTP locally: verification mails go to the log; demo accounts are verified
       - MAIL_MAILER=log
 

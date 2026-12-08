@@ -21,6 +21,7 @@ FROM ${PHP_IMAGE} AS php-base
 #   pdo_pgsql  PostgreSQL          bcmath, intl, zip   framework / packages
 #   pcntl      queue worker signals (graceful stop)
 #   ev         Reverb's epoll event loop (stream_select stops at 1,024 sockets)
+#   gd, exif   uploaded images: decode, auto-orient (EXIF), resize and re-encode to WebP
 # Redis is spoken by predis/predis (REDIS_CLIENT=predis): no stable phpredis release builds on
 # PHP 8.6 yet (6.3.0 fails, 6.4.0 is still an RC). Once 6.4.0 is stable it can come back with
 # `pie install phpredis/phpredis:^6.4` and REDIS_CLIENT=phpredis.
@@ -33,15 +34,27 @@ RUN --mount=type=secret,id=github_token,required=false \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         git unzip \
-        libonig5 libpq5 libicu76 libzip5 \
-        libonig-dev libpq-dev libicu-dev libzip-dev; \
-    docker-php-ext-install -j"$(nproc)" mbstring pdo_pgsql bcmath intl pcntl zip; \
+        libonig5 libpq5 libicu76 libzip5 libjpeg62-turbo libpng16-16t64 libwebp7 \
+        libonig-dev libpq-dev libicu-dev libzip-dev libjpeg62-turbo-dev libpng-dev libwebp-dev; \
+    docker-php-ext-configure gd --with-jpeg --with-webp; \
+    docker-php-ext-install -j"$(nproc)" mbstring pdo_pgsql bcmath intl pcntl zip gd exif; \
     pie install --no-interaction osmanov/pecl-ev:^1.3; \
-    apt-get purge -y --auto-remove libonig-dev libpq-dev libicu-dev libzip-dev; \
+    # Keep every shared library the compiled extensions link against (e.g. gd -> libwebpdemux),
+    # whichever package ships it, before the -dev packages and their dependencies are purged
+    find /usr/local/lib/php/extensions -type f -name '*.so' -exec ldd '{}' ';' \
+        | awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) next; gsub("^/(usr/)?", "", so); print "*" so }' \
+        | sort -u | xargs -r dpkg-query --search | cut -d: -f1 | sort -u | xargs -r apt-mark manual > /dev/null; \
+    apt-get purge -y --auto-remove libonig-dev libpq-dev libicu-dev libzip-dev libjpeg62-turbo-dev libpng-dev libwebp-dev; \
     rm -rf /var/lib/apt/lists/* /root/.pie /root/.cache; \
     # an extension that fails to load is only a startup warning: fail the build on it
     if php -m 2>&1 | grep -qi 'warning'; then php -m; exit 1; fi; \
-    for ext in mbstring pdo_pgsql bcmath intl pcntl zip ev; do php -m | grep -qix "$ext"; done
+    for ext in mbstring pdo_pgsql bcmath intl pcntl zip gd exif ev; do php -m | grep -qix "$ext"; done; \
+    # every format the upload pipeline decodes or encodes must be compiled into GD
+    php -r 'foreach (["imagecreatefromjpeg", "imagecreatefrompng", "imagecreatefromwebp", "imagecreatefromgif", "imagewebp"] as $f) { if (! function_exists($f)) { fwrite(STDERR, "gd lacks $f\n"); exit(1); } }'
+
+# Upload / memory limits, read from the environment when PHP (FPM or CLI) starts:
+# docker-compose.yml passes them from the root .env (see UPLOAD_MAX_* there)
+COPY configuration/app_conf/php/uploads.ini "$PHP_INI_DIR/conf.d/zz-uploads.ini"
 
 COPY --from=composer /composer /usr/local/bin/composer
 

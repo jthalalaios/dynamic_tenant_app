@@ -10,24 +10,12 @@
     <BaseCard>
       <div class="table-toolbar">
         <div class="table-toolbar__filters">
-          <DatePicker v-model="day" dateFormat="yy-mm-dd" showIcon showButtonBar :placeholder="t('doctor.appointments.anyDay')" @update:modelValue="applyFilters" />
-          <Select v-model="list.filters.status" :options="statusOptions" optionLabel="label" optionValue="value" showClear :placeholder="t('doctor.appointments.anyStatus')" @change="list.search()" />
+          <DatePicker v-model="day" dateFormat="yy-mm-dd" showIcon showButtonBar :placeholder="t('doctor.appointments.anyDay')" />
+          <Select v-model="appointments.filters.status" :options="statusOptions" optionLabel="label" optionValue="value" showClear :placeholder="t('doctor.appointments.anyStatus')" @change="table.apply" />
         </div>
       </div>
 
-      <DataTable
-        lazy
-        paginator
-        :value="list.items.value"
-        :totalRecords="list.total.value"
-        :rows="list.rows.value"
-        :first="(list.page.value - 1) * list.rows.value"
-        :loading="list.loading.value"
-        :rowsPerPageOptions="[15, 30, 50]"
-        dataKey="id"
-        stripedRows
-        @page="list.onPage"
-      >
+      <DataTable v-bind="table.bindings.value" stripedRows @page="table.onPage">
         <template #empty>{{ t('common.noResults') }}</template>
         <Column :header="t('doctor.appointments.when')">
           <template #body="{ data }">{{ fmt.dateTime(data.scheduled_at) }}</template>
@@ -199,12 +187,12 @@ import PaymentDialog from '../../components/shared/PaymentDialog.vue'
 import { usePayments } from '../../composables/usePayments'
 import { currencyDecimals, fromMinor, toMinor } from '../../helpers/money'
 import { ApiError, appointmentsApi, patientsApi } from '../../api'
-import { usePreferencesStore, usePresenceStore, useUserStore } from '../../stores'
-import { usePaginatedList } from '../../composables/usePaginatedList'
+import { useAppointmentsStore, usePreferencesStore, usePresenceStore, useUserStore } from '../../stores'
+import { useListTable } from '../../composables/useListTable'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import { useFormatters } from '../../composables/useFormatters'
-import { dateToIsoDay, dateToWallTime, todayIn, wallTimeToDate } from '../../helpers/timezone'
+import { dateToIsoDay, dateToWallTime, wallTimeToDate } from '../../helpers/timezone'
 import { snakeToCamel } from '../../helpers/text'
 import type { Appointment, AppointmentReason, AppointmentStatus, Patient } from '../../types/models'
 
@@ -225,23 +213,26 @@ const REASONS: AppointmentReason[] = ['consultation', 'follow_up', 'new_patient'
 const statusOptions = computed(() => STATUSES.map((s) => ({ value: s, label: t(`status.appointment.${snakeToCamel(s)}`) })))
 const reasonOptions = computed(() => REASONS.map((r) => ({ value: r, label: t(`doctor.reasons.${snakeToCamel(r)}`) })))
 
-// Default to "today" in the user's timezone, not the browser's
-const day = ref<Date | null>(wallTimeToDate(`${todayIn(prefs.timezone)}T00:00`))
-const list = usePaginatedList(appointmentsApi.list, { date: day.value ? dateToIsoDay(day.value) : '', status: '' as AppointmentStatus | '' })
+// Defaults to "today" in the user's time zone (the store's default filter)
+const appointments = useAppointmentsStore()
+const table = useListTable(appointments)
 
-function applyFilters() {
-  list.filters.date = day.value ? dateToIsoDay(day.value) : ''
-  void list.search()
-}
+/** The picker works on Dates, the filter (and the URL) on YYYY-MM-DD days; clearing = any day */
+const day = computed<Date | null>({
+  get: () => (appointments.filters.date ? wallTimeToDate(`${appointments.filters.date}T00:00`) : null),
+  set: (value) => {
+    appointments.filters.date = value ? dateToIsoDay(value) : ''
+    void table.apply()
+  }
+})
 
 const busyId = ref<number | null>(null)
 
 async function checkIn(appointment: Appointment) {
   busyId.value = appointment.id
   try {
-    await appointmentsApi.checkIn(appointment.id)
+    appointments.upsert(await appointmentsApi.checkIn(appointment.id))
     notify.success(t('doctor.dashboard.checkedInToast', { name: appointment.patient?.full_name ?? '' }))
-    await list.load()
   } catch (err) {
     if (err instanceof ApiError && err.code === 'user_offline') await presence.refresh().catch(() => {})
     notify.error(err)
@@ -253,8 +244,7 @@ async function checkIn(appointment: Appointment) {
 async function setStatus(appointment: Appointment, status: AppointmentStatus) {
   busyId.value = appointment.id
   try {
-    await appointmentsApi.setStatus(appointment.id, status)
-    await list.load()
+    appointments.upsert(await appointmentsApi.setStatus(appointment.id, status))
   } catch (err) {
     notify.error(err)
   } finally {
@@ -271,9 +261,8 @@ function confirmDelete(appointment: Appointment) {
     acceptProps: { label: t('common.delete'), severity: 'danger' },
     accept: async () => {
       try {
-        await appointmentsApi.remove(appointment.id)
+        await appointments.remove(appointment.id)
         notify.success(t('common.deleted'))
-        await list.load()
       } catch (err) {
         notify.error(err)
       }
@@ -343,11 +332,10 @@ async function save() {
     ...(feeLocked.value ? {} : { fee_cents: toMinor(form.fee, form.currency), currency: form.currency })
   }
   try {
-    if (editing.value) await appointmentsApi.update(editing.value.id, payload)
-    else await appointmentsApi.create(payload)
+    if (editing.value) await appointments.update(editing.value.id, payload)
+    else await appointments.create(payload)
     notify.success(t('common.saved'))
     dialogOpen.value = false
-    await list.load()
   } catch (err) {
     if (!errors.capture(err)) notify.error(err)
   } finally {
@@ -356,7 +344,7 @@ async function save() {
 }
 
 // --- visit fee payment -------------------------------------------------------
-const payments = usePayments(() => list.load())
+const payments = usePayments(() => table.reload())
 const paying = ref<Appointment | null>(null)
 const payOpen = ref(false)
 const payLoading = ref(false)
@@ -375,12 +363,13 @@ async function pay(currency: string) {
   payLoading.value = false
 }
 
-onMounted(async () => {
-  await list.load()
-  // Deep link from the dashboard's "New visit" button
+onMounted(() => {
+  void table.load()
+  // Deep link from the dashboard's "New visit" button: open the dialog, then drop the flag
   if (route.query.new === '1') {
     openCreate()
-    void router.replace({ query: {} })
+    const { new: _new, ...rest } = route.query
+    void router.replace({ query: rest })
   }
 })
 </script>

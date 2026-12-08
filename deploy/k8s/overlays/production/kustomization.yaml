@@ -22,6 +22,8 @@ resources:
 
 components:
   - ../../components/envoy-gateway
+  # Only the offices / VPN egress below reach the app; drop this component for a public app
+  - ../../components/ip-allowlist
 
 configMapGenerator:
   - name: app-config
@@ -36,6 +38,12 @@ configMapGenerator:
       - DB_SSLMODE=require
       - REDIS_HOST=master.workspace.xxxx.euc1.cache.amazonaws.com
       - REDIS_SCHEME=tls
+      # Pictures (MEDIA_DISK=s3 in base/app-config.env); AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+      # go in app-secrets (or use an IAM role for the service account and leave them out)
+      - AWS_DEFAULT_REGION=eu-central-1
+      - AWS_BUCKET=workspace-media
+      # Public base URL of the bucket or its CDN: image URLs are immutable, cache them forever
+      - AWS_URL=https://media.example.com
       - MAIL_MAILER=smtp
       - MAIL_HOST=smtp.example.com
       - MAIL_PORT=587
@@ -51,6 +59,19 @@ images:
 
 patches:
   - path: gateway-tls.yaml
+  # Replace with your own public addresses (single hosts /32, IPv6 /128). Behind a CDN or
+  # another L7 proxy, raise numTrustedHops in the envoy-gateway component first, or every
+  # request would come "from" the proxy
+  - target:
+      kind: SecurityPolicy
+      name: workspace-allowlist
+    patch: |-
+      - op: replace
+        path: /spec/authorization/rules/0/principal/clientCIDRs
+        value:
+          - 127.0.0.1/32
+          - ::1/128
+          - 203.0.113.10/32
   - target:
       kind: HTTPRoute
       name: workspace

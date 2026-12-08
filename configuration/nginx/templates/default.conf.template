@@ -1,6 +1,13 @@
 # Included in `http {}`. nginx is the edge load balancer of the compose stack: API requests are
 # balanced across the PHP-FPM replicas (laravel-app), websockets across the Reverb replicas
 # (pub/sub between them via Redis). Kubernetes does the same with the Gateway API (deploy/k8s).
+#
+# TEMPLATE: the nginx image renders /etc/nginx/templates/*.template into /etc/nginx/conf.d/ with
+# envsubst every time the container starts. Only ${NGINX_*} variables are substituted
+# (NGINX_ENVSUBST_FILTER in docker-compose.yml), so nginx's own $variables are left alone.
+# Values come from the root .env through docker-compose.yml; change one and run
+# `docker compose up -d nginx` (no rebuild, no edit here). A variable left unset stays literal
+# and nginx refuses to start, so a missing setting can never be silently ignored.
 
 # Docker's embedded DNS: lets the upstreams below follow replicas as they come and go
 # valid=2s: a stopped replica leaves Docker DNS at once, and nginx forgets it within 2s
@@ -11,7 +18,7 @@ resolver 127.0.0.11 valid=2s ipv6=off;
 upstream php_fpm {
     zone php_fpm 64k;
     least_conn;
-    server laravel-app:9000 resolve max_fails=1 fail_timeout=10s;
+    server ${NGINX_PHP_UPSTREAM} resolve max_fails=1 fail_timeout=10s;
 }
 
 # Websocket upgrade header for proxied Reverb connections
@@ -27,18 +34,45 @@ map $http_upgrade $connection_upgrade {
 upstream reverb_cluster {
     zone reverb_cluster 64k;
     least_conn;
-    server reverb:8080 resolve max_fails=1 fail_timeout=10s;
+    server ${NGINX_REVERB_UPSTREAM} resolve max_fails=1 fail_timeout=10s;
 }
 
 server {
-    listen 80;
-    server_name localhost;
+    listen ${NGINX_LISTEN_PORT};
+    server_name ${NGINX_SERVER_NAME};
     server_tokens off;
+
+    # Client IP allow-list (ALLOWED_IPS in the root .env, plus this machine): generated at start
+    # by /docker-entrypoint.d/05-ip-allowlist.sh. Applies to the API, websockets and pictures
+    include /etc/nginx/allowlist.conf;
+
+    # Refused by the allow-list: JSON like the API. `allow all` here, or this location would be
+    # refused too and nginx would fall back to its HTML page
+    error_page 403 = @forbidden_client;
+    location @forbidden_client {
+        allow all;
+        default_type application/json;
+        return 403 '{"message":"Access from your network address is not allowed.","code":"ip_not_allowed"}';
+    }
 
     root /var/www/html/public;
     index index.php index.html;
 
-    client_max_body_size 2m;
+    # Whole request body (UPLOAD_MAX_REQUEST_SIZE_MB): the per-file limit (UPLOAD_MAX_FILE_SIZE_MB,
+    # validated by Laravel) plus room for the multipart envelope and other fields. PHP's
+    # post_max_size / upload_max_filesize get the same value, so the layers never disagree.
+    client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};
+    # Bodies up to this size stay in memory; larger uploads are buffered to a temp file
+    client_body_buffer_size 128k;
+    # A client trickling an upload is cut after this long without sending anything
+    client_body_timeout 60s;
+
+    # Over the limit: answer JSON like the API does, instead of nginx's HTML page
+    error_page 413 = @request_too_large;
+    location @request_too_large {
+        default_type application/json;
+        return 413 '{"message":"The request is too large (limit ${NGINX_CLIENT_MAX_BODY_SIZE}).","code":"payload_too_large"}';
+    }
 
     # API security headers (the SPA is served by Vite in development)
     add_header X-Content-Type-Options "nosniff" always;
@@ -68,6 +102,31 @@ server {
         proxy_send_timeout 120s;
     }
 
+    # Liveness of nginx itself (the compose healthcheck): proves the rendered config loaded
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Uploaded media (public disk: public/storage -> storage/app/public), served by nginx without
+    # touching PHP. Only the image formats the app writes are served; anything else under
+    # /storage/ is a 404 (the plain prefix location below), so a stray file is never exposed.
+    # Every upload gets a new ULID directory, so a URL's content never changes: cache it forever.
+    location ~* ^/storage/[A-Za-z0-9/_-]+\.(?:webp|png|jpe?g|gif)$ {
+        try_files $uri =404;
+        access_log off;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        # Product pictures and avatars render on the SPA's origin (another port or host)
+        add_header Cross-Origin-Resource-Policy "cross-origin" always;
+        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    }
+
+    location /storage/ {
+        return 404;
+    }
+
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
@@ -80,6 +139,8 @@ server {
         # stopped replica drops packets (no RST), so without this a request to it would hang
         # for the kernel's ~20s before failing
         fastcgi_connect_timeout 1s;
+        # Image uploads are decoded and resized in the request: allow for a slow one
+        fastcgi_read_timeout ${NGINX_FASTCGI_READ_TIMEOUT};
         # A replica that dies mid-rollout: retry an idempotent request on another one
         fastcgi_next_upstream error timeout;
         fastcgi_next_upstream_tries 2;
@@ -98,7 +159,8 @@ server {
         return 404;
     }
 
+    # Dotfiles (.env, .git): 404, not 403, so their existence is not revealed either
     location ~ /\.(?!well-known).* {
-        deny all;
+        return 404;
     }
 }

@@ -1,5 +1,7 @@
-# Queue workers (Redis queue): broadcasts, mail. Each worker finishes its current job on
-# SIGTERM (Laravel handles it), within terminationGracePeriodSeconds > --timeout.
+# Queue workers (Redis queue): broadcasts, mail, exchange rates, media pruning. At least two,
+# on different nodes when possible, so one node (or one stuck job) never stops the queue.
+# Each worker finishes its current job on SIGTERM (Laravel handles it), within
+# terminationGracePeriodSeconds > --timeout.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,7 +10,7 @@ metadata:
     app.kubernetes.io/name: worker
     app.kubernetes.io/component: worker
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 5
   selector:
     matchLabels:
@@ -33,6 +35,13 @@ spec:
         fsGroup: 82
         seccompProfile:
           type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker
       initContainers:
         # Never run jobs against an older schema: waits for (or runs) the release step
         - name: deploy
@@ -91,8 +100,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: worker
-  minReplicas: 1
-  maxReplicas: 5
+  minReplicas: 2
+  maxReplicas: 6
   metrics:
     - type: Resource
       resource:
@@ -100,3 +109,14 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
+---
+# Node drains and cluster upgrades take workers down one at a time
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker

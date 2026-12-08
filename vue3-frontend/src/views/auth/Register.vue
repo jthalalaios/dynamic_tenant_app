@@ -45,15 +45,14 @@ import Button from 'primevue/button'
 import SelectButton from 'primevue/selectbutton'
 import AuthCard from '../../components/shared/AuthCard.vue'
 import { appApi } from '../../api'
-import { useAccessStore, useAuthStore, usePreferencesStore, useThemeStore } from '../../stores'
-import { homePathFor } from '../../config/navigation'
+import { useAuthStore, usePreferencesStore, useThemeStore } from '../../stores'
+import { landingRoute } from '../../config/navigation'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import type { TenantType } from '../../types/models'
 
 const { t } = useI18n()
 const auth = useAuthStore()
-const access = useAccessStore()
 const prefs = usePreferencesStore()
 const themeStore = useThemeStore()
 const router = useRouter()
@@ -92,7 +91,8 @@ async function onSubmit() {
       locale: prefs.locale,
       currency: prefs.currency
     })
-    await router.replace(homePathFor(session.tenant.type, access.can))
+    // New accounts confirm their email first (when the API requires it), then land on home
+    await router.replace(landingRoute(session.user.must_verify_email === true))
   } catch (err) {
     if (!form.capture(err)) notify.error(err, t('auth.registrationFailed'))
   } finally {

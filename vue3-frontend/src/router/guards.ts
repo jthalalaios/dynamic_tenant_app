@@ -1,6 +1,6 @@
 import type { Router } from 'vue-router'
 import i18n from '../i18n'
-import { homePathFor } from '../config/navigation'
+import { landingRoute } from '../config/navigation'
 import { useAccessStore, useAuthStore, useUserStore } from '../stores'
 
 /**
@@ -15,13 +15,11 @@ export function installGuards(router: Router): void {
     const user = useUserStore()
     const access = useAccessStore()
     const signedIn = auth.isAuthenticated
-    const landing = () => {
-      if (user.mustVerifyEmail) return { name: 'verify-email' }
-      return user.tenantType ? homePathFor(user.tenantType, access.can) : '/settings'
-    }
+    const landing = () => landingRoute(user.mustVerifyEmail)
 
-    // Signed-in users skip the marketing landing page and the guest-only screens
-    if (signedIn && (to.name === 'home' || to.name === 'dashboard' || to.meta.guestOnly)) {
+    // Signed-in users skip the guest-only screens (sign in, sign up, password reset). Home is
+    // open to everyone: it is where signed-in users land, with their full menu
+    if (signedIn && to.meta.guestOnly) {
       return landing()
     }
 

@@ -21,6 +21,7 @@ class UserResource extends JsonResource
             'is_active' => $this->is_active,
             'last_login_at' => to_user_timezone($this->last_login_at),
             'created_at' => to_user_timezone($this->created_at),
+            'avatar' => MediaResource::forRelation($this, 'avatar'),
             'roles' => RoleResource::collection($this->whenLoaded('roles')),
         ];
     }

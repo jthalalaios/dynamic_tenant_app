@@ -16,7 +16,7 @@ import { appApi, configureHttp } from './api'
 import { fixedTheme } from './config/edition'
 import { accessPlugin } from './plugins/access'
 import { realtimeSocketId } from './services/realtime'
-import { useAuthStore, useCurrencyStore, usePreferencesStore, useThemeStore } from './stores'
+import { useAuthStore, useCurrencyStore, usePreferencesStore, useThemeStore, useUploadStore } from './stores'
 
 async function bootstrap(): Promise<void> {
   const app = createApp(App)
@@ -70,9 +70,11 @@ async function bootstrap(): Promise<void> {
   const currencies = useCurrencyStore(pinia)
   // Multi mode: only offer the themes the API serves (TENANCY_THEMES); the currency catalogue
   // (decimals per currency) comes along. Never blocks boot
+  const uploads = useUploadStore(pinia)
   appApi.config().then((config) => {
     themes.setEnabled(config.themes)
     if (config.currency) currencies.setCatalogue(config.currency)
+    uploads.setLimits(config.uploads)
   }).catch(() => {})
   // Rates for approximate amounts in the viewer's currency, refreshed hourly like the API's
   currencies.startAutoRefresh()

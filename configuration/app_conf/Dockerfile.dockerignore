@@ -24,11 +24,18 @@ laravel-app/package-lock.json
 
 # Laravel runtime & sensitive files
 laravel-app/.env
+laravel-app/.env.*
+!laravel-app/.env.example
 laravel-app/storage/*.key
 laravel-app/storage/logs/*
 laravel-app/storage/framework/cache/*
 laravel-app/storage/framework/sessions/*
 laravel-app/storage/framework/views/*
+# Fake disks and keys left by the test suite (owned by the container user, unreadable here)
+laravel-app/storage/framework/testing/*
+# Uploaded media (and the demo images) live on the volume / object storage, never in an image
+laravel-app/storage/app/public/*
+laravel-app/storage/app/private/*
 laravel-app/bootstrap/cache/*.php
 
 # OS files

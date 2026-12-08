@@ -102,12 +102,50 @@ export const http = {
     httpClient.delete<T>(url, config).then((r) => r.data)
 }
 
+export interface UploadOptions {
+  /** 0-100, as the browser sends the body */
+  onProgress?: (percent: number) => void
+  signal?: AbortSignal
+}
+
+/** Long enough for a full-size picture (10 MB) on a slow uplink */
+const UPLOAD_TIMEOUT_MS = 120_000
+
+/**
+ * POST one file as multipart/form-data. Axios sets the Content-Type (with its boundary) itself
+ * for FormData bodies; setting it by hand would drop the boundary.
+ */
+export function upload<T>(url: string, field: string, file: Blob, options: UploadOptions = {}): Promise<T> {
+  const body = new FormData()
+  body.append(field, file)
+
+  return httpClient
+    .post<T>(url, body, {
+      timeout: UPLOAD_TIMEOUT_MS,
+      signal: options.signal,
+      onUploadProgress: (event) => {
+        if (options.onProgress && event.total) options.onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)))
+      }
+    })
+    .then((r) => r.data)
+}
+
+/** Per-call options of read requests */
+export interface RequestOptions {
+  /** Aborts the request: the promise rejects with an ApiError whose isCanceled is true */
+  signal?: AbortSignal
+}
+
+/** A paginated, filterable index endpoint */
+export type ListFetcher<T> = (params?: ListParams, options?: RequestOptions) => Promise<Paginated<T>>
+
 /**
  * Minimal CRUD client for a REST resource, e.g. `resource<Patient>('/doctor/patients')`.
  */
 export function resource<T, TPayload = Partial<T>>(basePath: string) {
+  const list: ListFetcher<T> = (params, options) => http.get<Paginated<T>>(basePath, params, { signal: options?.signal })
   return {
-    list: (params?: ListParams) => http.get<Paginated<T>>(basePath, params),
+    list,
     show: (id: number) => http.get<Resource<T>>(`${basePath}/${id}`).then((r) => r.data),
     create: (payload: TPayload) => http.post<Resource<T>>(basePath, payload).then((r) => r.data),
     update: (id: number, payload: Partial<TPayload>) =>

@@ -20,8 +20,15 @@ export class ApiError extends Error {
   }
 
   get isNetworkError(): boolean {
-    return this.status === 0
+    return this.status === 0 && !this.isCanceled
   }
+
+  /** Aborted on purpose (a newer request superseded it, or the page went away): not a failure */
+  get isCanceled(): boolean {
+    return this.code === ApiError.CANCELED
+  }
+
+  static readonly CANCELED = 'request_canceled'
 
   get isValidationError(): boolean {
     return this.status === 422 && Object.keys(this.errors).length > 0
@@ -37,6 +44,7 @@ export class ApiError extends Error {
     if (error instanceof ApiError) return error
 
     if (isAxiosError(error)) {
+      if (error.code === 'ERR_CANCELED') return new ApiError(error.message, 0, ApiError.CANCELED)
       const status = error.response?.status ?? 0
       const body = (error.response?.data ?? {}) as { message?: string; code?: string; errors?: ValidationErrors }
       return new ApiError(body.message || error.message, status, body.code ?? null, body.errors ?? {})

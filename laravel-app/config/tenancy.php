@@ -67,6 +67,12 @@ return [
         'verification_ttl_minutes' => (int) env('AUTH_VERIFICATION_TTL_MINUTES', 60 * 24),
     ],
 
+    // Demo data (non-production seeding only): chat members per workspace created on the first
+    // boot by `users:bulk-seed`, each with a generated picture. Docker Compose sets 100000.
+    'demo' => [
+        'bulk_members' => max(0, (int) env('DEMO_BULK_MEMBERS', 0)),
+    ],
+
     'pagination' => [
         'default' => 15,
         'max' => 100,

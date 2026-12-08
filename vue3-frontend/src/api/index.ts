@@ -1,4 +1,4 @@
-export { http, httpClient, configureHttp, resource } from './http'
+export { http, httpClient, configureHttp, resource, upload, type ListFetcher, type RequestOptions, type UploadOptions } from './http'
 export { ApiError } from './errors'
 export * from './endpoints/auth'
 export * from './endpoints/admin'

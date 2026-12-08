@@ -1,3 +1,4 @@
+import type { RouteLocationRaw } from 'vue-router'
 import type { PermissionCheck } from '../stores/access'
 import type { TenantType } from '../types/models'
 
@@ -18,20 +19,26 @@ export interface NavSection {
   items: NavLink[]
 }
 
-/** Live chat: same page for every tenant type, styled by the active theme. Last, so it never becomes the landing page */
+/** Where every signed-in, verified user lands: the home page, with the full menu */
+export const LANDING_PATH = '/'
+
+/** Home: open to everyone, first in every signed-in menu */
+const HOME_LINK: NavLink = { key: 'home', label: 'common.home', icon: 'pi pi-home', to: LANDING_PATH }
+
+/** Live chat: same page for every tenant type, styled by the active theme. Last of the workspace pages */
 const CHAT_LINK: NavLink = { key: 'chat', label: 'nav.chat', icon: 'pi pi-comments', to: '/chat', permission: 'chat.view' }
 
 /** Day-to-day menu per tenant type; each entry mirrors its route's permission */
 const MAIN_MENU: Record<TenantType, NavLink[]> = {
   doctor: [
-    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-home', to: '/clinic', permission: 'appointments.view' },
+    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-th-large', to: '/clinic', permission: 'appointments.view' },
     { key: 'appointments', label: 'nav.appointments', icon: 'pi pi-calendar', to: '/clinic/appointments', permission: 'appointments.view' },
     { key: 'patients', label: 'nav.patients', icon: 'pi pi-id-card', to: '/clinic/patients', permission: 'patients.view' },
     { key: 'reports', label: 'nav.reports', icon: 'pi pi-chart-bar', to: '/clinic/reports', permission: 'reports.view' },
     CHAT_LINK
   ],
   marketplace: [
-    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-home', to: '/market', permission: ['products.view', 'orders.view'] },
+    { key: 'dashboard', label: 'nav.dashboard', icon: 'pi pi-th-large', to: '/market', permission: ['products.view', 'orders.view'] },
     { key: 'products', label: 'nav.products', icon: 'pi pi-box', to: '/market/products', permission: 'products.view' },
     { key: 'orders', label: 'nav.orders', icon: 'pi pi-shopping-cart', to: '/market/orders', permission: 'orders.view' },
     { key: 'marketing', label: 'nav.marketing', icon: 'pi pi-megaphone', to: '/market/insights', permission: 'marketing.view' },
@@ -56,17 +63,22 @@ export interface Navigation {
 }
 
 /**
- * Menu for a user: admins (who hold every permission) see the administration
- * section; everyone else sees only the entries their roles allow.
+ * Menu for a user: Home, then the workspace pages their roles allow (a chat-only member gets
+ * Home + Chat); admins (who hold every permission) also see the administration section.
  */
 export function buildNavigation(type: TenantType, can: (check?: PermissionCheck) => boolean): Navigation {
-  const main = MAIN_MENU[type].filter((item) => can(item.permission))
+  const main = [HOME_LINK, ...MAIN_MENU[type].filter((item) => can(item.permission))]
   const adminItems = ADMIN_SECTION.items.filter((item) => can(item.permission))
 
   return { main, admin: adminItems.length ? { ...ADMIN_SECTION, items: adminItems } : null }
 }
 
-/** Landing route after sign-in: the first menu entry the user may open */
-export function homePathFor(type: TenantType, can: (check?: PermissionCheck) => boolean): string {
-  return buildNavigation(type, can).main[0]?.to ?? '/settings'
+/** The first workspace page the user may open (Home's main button); null when there is none */
+export function workspaceLinkFor(type: TenantType, can: (check?: PermissionCheck) => boolean): NavLink | null {
+  return MAIN_MENU[type].find((item) => can(item.permission)) ?? null
+}
+
+/** After sign-in, sign-up or email confirmation: home, or the "verify your email" notice first */
+export function landingRoute(mustVerifyEmail: boolean): RouteLocationRaw {
+  return mustVerifyEmail ? { name: 'verify-email' } : LANDING_PATH
 }

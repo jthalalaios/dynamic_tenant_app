@@ -10,24 +10,18 @@
       <div class="table-toolbar">
         <IconField>
           <InputIcon class="pi pi-search" />
-          <InputText v-model="list.filters.search" :placeholder="t('marketplace.products.search')" @input="debouncedSearch" />
+          <InputText v-model="products.filters.search" :placeholder="t('marketplace.products.search')" :aria-label="t('marketplace.products.search')" maxlength="100" @input="table.applyDebounced" />
         </IconField>
       </div>
 
-      <DataTable
-        lazy
-        paginator
-        :value="list.items.value"
-        :totalRecords="list.total.value"
-        :rows="list.rows.value"
-        :first="(list.page.value - 1) * list.rows.value"
-        :loading="list.loading.value"
-        :rowsPerPageOptions="[15, 30, 50]"
-        dataKey="id"
-        stripedRows
-        @page="list.onPage"
-      >
+      <DataTable v-bind="table.bindings.value" stripedRows @page="table.onPage">
         <template #empty>{{ t('common.noResults') }}</template>
+        <Column :header="t('marketplace.products.image')" headerClass="product-thumb-col">
+          <template #body="{ data }">
+            <img v-if="data.image" class="product-thumb" :src="data.image.urls.thumb" alt="" width="48" height="48" loading="lazy" decoding="async" />
+            <span v-else class="product-thumb product-thumb--empty" aria-hidden="true"><i class="pi pi-image"></i></span>
+          </template>
+        </Column>
         <Column field="sku" header="SKU" />
         <Column field="name" :header="t('marketplace.products.name')" />
         <Column :header="t('marketplace.products.category')">
@@ -59,6 +53,19 @@
 
     <Dialog v-model:visible="dialogOpen" modal :header="editing ? t('marketplace.products.edit') : t('marketplace.dashboard.newProduct')" :style="{ width: 'min(640px, 95vw)' }">
       <form id="product-form" class="dialog-form" @submit.prevent="save" novalidate>
+        <div v-if="$can('products.update')" class="field field--full">
+          <label>{{ t('marketplace.products.image') }}</label>
+          <!-- Existing product: stored at once. New product: held until the product exists -->
+          <ImageUploader
+            :key="editing?.id ?? 'new'"
+            :current="editing?.image ?? null"
+            collection="product"
+            previewVariant="card"
+            :upload="editing ? uploadImage : undefined"
+            :remove="editing ? removeImage : undefined"
+            v-model:pending="pendingImage"
+          />
+        </div>
         <div class="field">
           <label for="sku">SKU</label>
           <InputText id="sku" v-model="form.sku" :invalid="!!errors.first('sku')" fluid />
@@ -118,7 +125,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useConfirm } from 'primevue/useconfirm'
@@ -137,9 +144,10 @@ import BaseCard from '../../components/shared/cards/BaseCard.vue'
 import PageHeader from '../../components/shared/PageHeader.vue'
 import MoneyAmount from '../../components/shared/MoneyAmount.vue'
 import CurrencySelector from '../../components/shared/CurrencySelector.vue'
-import { productsApi } from '../../api'
-import { usePreferencesStore, useUserStore } from '../../stores'
-import { usePaginatedList } from '../../composables/usePaginatedList'
+import ImageUploader from '../../components/shared/ImageUploader.vue'
+import { ApiError, productsApi, type UploadOptions } from '../../api'
+import { usePreferencesStore, useProductsStore, useUserStore } from '../../stores'
+import { useListTable } from '../../composables/useListTable'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import { currencyDecimals, fromMinor, toMinor } from '../../helpers/money'
@@ -153,14 +161,8 @@ const notify = useNotify()
 const errors = useFormErrors()
 const prefs = usePreferencesStore()
 const user = useUserStore()
-const list = usePaginatedList(productsApi.list, { search: '' })
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function debouncedSearch() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void list.search(), 300)
-}
-onUnmounted(() => clearTimeout(searchTimer))
+const products = useProductsStore()
+const table = useListTable(products)
 
 const dialogOpen = ref(false)
 const saving = ref(false)
@@ -169,9 +171,30 @@ const editing = ref<StoreProduct | null>(null)
 const emptyForm = () => ({ sku: '', name: '', price: 0 as number | null, currency: user.tenant?.currency ?? 'EUR', stock: 0 as number | null, category: '', description: '', is_active: true })
 const form = reactive(emptyForm())
 const priceDecimals = computed(() => currencyDecimals(form.currency))
+/** Picture chosen for a product that does not exist yet: uploaded right after creating it */
+const pendingImage = ref<File | null>(null)
+
+/** Show a product's new state in the open dialog and in the table, without reloading the page */
+function applyProduct(product: StoreProduct) {
+  if (editing.value?.id === product.id) editing.value = product
+  products.upsert(product)
+}
+
+async function uploadImage(file: File, options: UploadOptions) {
+  if (!editing.value) return
+  applyProduct(await productsApi.uploadImage(editing.value.id, file, options))
+  notify.success(t('uploads.saved'))
+}
+
+async function removeImage() {
+  if (!editing.value) return
+  applyProduct(await productsApi.removeImage(editing.value.id))
+  notify.success(t('uploads.removed'))
+}
 
 function openCreate() {
   editing.value = null
+  pendingImage.value = null
   errors.clear()
   Object.assign(form, emptyForm())
   dialogOpen.value = true
@@ -207,11 +230,23 @@ async function save() {
     is_active: form.is_active
   }
   try {
-    if (editing.value) await productsApi.update(editing.value.id, payload)
-    else await productsApi.create(payload)
+    if (editing.value) {
+      await products.update(editing.value.id, payload)
+    } else {
+      const created = await products.create(payload)
+      if (pendingImage.value) {
+        // The product exists either way; a failed picture is reported, not fatal
+        try {
+          products.upsert(await productsApi.uploadImage(created.id, pendingImage.value))
+        } catch (err) {
+          const apiError = ApiError.from(err)
+          notify.warn(t('uploads.savedWithoutPicture', { reason: apiError.firstError('image') ?? apiError.message }))
+        }
+        pendingImage.value = null
+      }
+    }
     notify.success(t('common.saved'))
     dialogOpen.value = false
-    await list.load()
   } catch (err) {
     if (!errors.capture(err)) notify.error(err)
   } finally {
@@ -228,9 +263,8 @@ function confirmDelete(product: StoreProduct) {
     acceptProps: { label: t('common.delete'), severity: 'danger' },
     accept: async () => {
       try {
-        await productsApi.remove(product.id)
+        await products.remove(product.id)
         notify.success(t('common.deleted'))
-        await list.load()
       } catch (err) {
         notify.error(err)
       }
@@ -238,16 +272,34 @@ function confirmDelete(product: StoreProduct) {
   })
 }
 
-onMounted(async () => {
-  await list.load()
+onMounted(() => {
+  void table.load()
+  // Deep link from the dashboard's "New product" button: open the dialog, then drop the flag
   if (route.query.new === '1') {
     openCreate()
-    void router.replace({ query: {} })
+    const { new: _new, ...rest } = route.query
+    void router.replace({ query: rest })
   }
 })
 </script>
 
 <style scoped>
+.product-thumb {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-elevated);
+}
+.product-thumb--empty {
+  color: var(--muted);
+  border: 1px dashed var(--border);
+}
+:deep(.product-thumb-col) {
+  width: 72px;
+}
 .toggle-field {
   display: flex !important;
   align-items: center;

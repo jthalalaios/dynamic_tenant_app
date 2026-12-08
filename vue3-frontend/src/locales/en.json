@@ -35,7 +35,8 @@
     "noResults": "Nothing to show yet.",
     "active": "Active",
     "inactive": "Inactive",
-    "confirmDeleteTitle": "Please confirm"
+    "confirmDeleteTitle": "Please confirm",
+    "pageReport": "{first}–{last} of {total}"
   },
   "cards": {
     "details": "Details",
@@ -174,7 +175,8 @@
       "currency": "Currency",
       "stock": "Stock",
       "description": "Description",
-      "confirmDelete": "Delete {name}?"
+      "confirmDelete": "Delete {name}?",
+      "image": "Picture"
     },
     "orders": {
       "title": "Orders",
@@ -367,7 +369,8 @@
           "body": "Run campaigns and measure customer engagement."
         }
       }
-    }
+    },
+    "openPage": "Open {page}"
   },
   "roles": {
     "admin": "Admin"
@@ -440,7 +443,8 @@
     "currentPassword": "Current password",
     "changePassword": "Change password",
     "passwordChanged": "Password changed.",
-    "currencyHint": "Amounts are also shown in this currency, e.g. {example}. Your workspace bills in {workspace}."
+    "currencyHint": "Amounts are also shown in this currency, e.g. {example}. Your workspace bills in {workspace}.",
+    "picture": "Profile picture"
   },
   "admin": {
     "users": {
@@ -453,7 +457,9 @@
       "lastLogin": "Last sign-in",
       "newPasswordOptional": "New password (leave empty to keep)",
       "rolesHint": "A member can hold several roles, e.g. Administrator and Doctor.",
-      "confirmDelete": "Remove {name} from the team?"
+      "confirmDelete": "Remove {name} from the team?",
+      "picture": "Picture",
+      "pictureNeedsUpdate": "Pictures can be added by members who can edit the team."
     },
     "roles": {
       "title": "Roles & permissions",
@@ -479,7 +485,6 @@
     "noRooms": "No rooms match your search.",
     "members": "Members",
     "online": "Online",
-    "offline": "Offline",
     "onlineCount": "{count} online",
     "you": "You",
     "admin": "Admin",
@@ -573,10 +578,11 @@
       "pickRoles": "Choose roles",
       "defaultFixed": "The Global room is always open to the whole team."
     },
-    "searchMembers": "Search members",
-    "loadMoreMembers": "Load more",
-    "noMembersFound": "No members found.",
-    "loadingMembers": "Loading members…"
+    "searchOnline": "Search online members",
+    "presenceConnecting": "Connecting… online members appear once the chat is live.",
+    "matchCount": "{shown} of {total}",
+    "noOnlineMatch": "Nobody online matches your search.",
+    "moreOnline": "and {count} more: type a name to narrow the list"
   },
   "guest": {
     "signInRequired": "Sign in required",
@@ -612,5 +618,25 @@
       "refunded": "Refunded",
       "needs_refund": "Needs refund"
     }
+  },
+  "uploads": {
+    "choose": "Upload picture",
+    "change": "Change picture",
+    "remove": "Remove",
+    "hint": "JPEG, PNG, WebP or GIF, up to {max} MB, at least {min} px per side. You can also drop a file here.",
+    "uploading": "Uploading… {percent}%",
+    "saved": "Picture updated",
+    "removed": "Picture removed",
+    "errors": {
+      "type": "Only JPEG, PNG, WebP and GIF pictures are accepted.",
+      "size": "The picture must not be larger than {max} MB.",
+      "unreadable": "This file could not be read as an image.",
+      "small": "This picture is too small: each side must be at least {min} pixels.",
+      "pixels": "This picture is too large to process (at most {max} megapixels). Please resize it.",
+      "tooMany": "Too many uploads in a short time. Please wait a minute and try again.",
+      "forbidden": "You are not allowed to change this picture.",
+      "failed": "The picture could not be uploaded. Check your connection and try again."
+    },
+    "savedWithoutPicture": "Saved, but the picture was not uploaded: {reason}"
   }
 }

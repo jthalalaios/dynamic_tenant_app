@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Currency\Currency;
 use App\Enums\TenantType;
 use App\Http\Controllers\Controller;
+use App\Media\MediaCollection;
 use App\Models\Tenant;
 use App\Tenancy\Themes;
 use App\Tenancy\Workspaces;
@@ -34,6 +35,15 @@ class AppConfigController extends Controller
             'currency' => [
                 'base' => Currency::base()->code,
                 'supported' => Currency::all(),
+            ],
+            // Image uploads: clients check these before sending (the API enforces them anyway)
+            'uploads' => [
+                'max_file_kb' => (int) config('media.max_file_kb'),
+                'max_request_kb' => (int) config('media.max_request_kb'),
+                'mime_types' => config('media.mime_types'),
+                'max_megapixels' => (int) config('media.max_megapixels'),
+                'min_dimension' => collect(MediaCollection::cases())
+                    ->mapWithKeys(fn (MediaCollection $c) => [$c->value => $c->minDimension()]),
             ],
             'features' => [
                 'registration' => true,

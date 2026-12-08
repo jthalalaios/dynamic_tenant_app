@@ -1,4 +1,4 @@
-import { http } from '../http'
+import { http, upload, type UploadOptions } from '../http'
 import type { Resource } from '../../types/api'
 import type { Session, TenantType, TokenResponse } from '../../types/models'
 import type { CurrencyInfo } from './payments'
@@ -45,6 +45,17 @@ export interface AppConfig {
   /** Base currency of reports and rates, and every currency the API accepts (with decimals) */
   currency: { base: string; supported: CurrencyInfo[] }
   features: { registration: boolean; email_verification: boolean }
+  /** Image upload limits (older APIs: absent, the client falls back to its defaults) */
+  uploads?: UploadLimits
+}
+
+export interface UploadLimits {
+  max_file_kb: number
+  max_request_kb: number
+  mime_types: string[]
+  max_megapixels: number
+  /** Smallest side accepted, per collection */
+  min_dimension: Partial<Record<'avatar' | 'product', number>>
 }
 
 export interface ProfilePayload {
@@ -73,7 +84,11 @@ export const authApi = {
       undefined,
       { params: { expires, signature } }
     ),
-  resendVerification: () => http.post<{ message: string; verified: boolean }>('/auth/email/resend')
+  resendVerification: () => http.post<{ message: string; verified: boolean }>('/auth/email/resend'),
+  /** Own picture; answers with the refreshed session */
+  uploadAvatar: (file: Blob, options?: UploadOptions) =>
+    upload<Resource<Session>>('/auth/profile/avatar', 'image', file, options).then((r) => r.data),
+  removeAvatar: () => http.delete<Resource<Session>>('/auth/profile/avatar').then((r) => r.data)
 }
 
 export const appApi = {

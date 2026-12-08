@@ -80,7 +80,8 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
       <nav class="nav" :class="{ open: navOpen }" :aria-label="t('common.menu')">
         <ul class="nav-list">
-          <li v-if="!auth.isAuthenticated" class="nav-item">
+          <!-- Guests and accounts still confirming their email: just Home (signed-in menus start with it) -->
+          <li v-if="!navigation.main.length" class="nav-item">
             <RouterLink to="/">{{ t('common.home') }}</RouterLink>
           </li>
           <li v-for="item in navigation.main" :key="item.key" class="nav-item">
@@ -120,7 +121,8 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
         <div v-if="auth.isAuthenticated" class="account-menu" ref="accountRef">
           <button class="icon-btn account-btn" @click="accountOpen = !accountOpen" :aria-label="t('common.accountMenu')" :aria-expanded="accountOpen">
-            <span class="avatar" aria-hidden="true">{{ user.userInitials }}</span>
+            <img v-if="user.user?.avatar" class="avatar avatar--picture" :src="user.user.avatar.urls.sm" alt="" aria-hidden="true" decoding="async" />
+            <span v-else class="avatar" aria-hidden="true">{{ user.userInitials }}</span>
           </button>
 
           <transition name="fade">
@@ -314,6 +316,10 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   font-weight: 700;
   color: var(--primary-contrast);
   background: linear-gradient(135deg, var(--primary), var(--accent));
+}
+.avatar--picture {
+  object-fit: cover;
+  background: var(--surface-elevated);
 }
 @media (max-width: 768px) {
   /* Still reachable on phones from Settings */
