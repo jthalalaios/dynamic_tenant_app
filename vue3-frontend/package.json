@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.11.0"
   },
   "scripts": {
     "dev": "vite",
@@ -16,21 +16,21 @@
     "@primeuix/styled": "^0.7.4",
     "@primeuix/themes": "^2.0.3",
     "@primevue/forms": "^4.5.5",
-    "axios": "^1.21.0",
+    "axios": "^1.22.0",
     "laravel-echo": "^2.6.3",
     "pinia": "^4.1.0",
     "primeicons": "^7.0.0",
     "primevue": "^4.5.5",
     "pusher-js": "^8.6.0",
-    "vue": "^3.5.44",
-    "vue-i18n": "^11.4.16",
-    "vue-router": "^5.4.0"
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.4.26",
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@types/node": "^24.19.4",
+    "@vitejs/plugin-vue": "^6.1.1",
     "typescript": "~6.0.3",
-    "vite": "^8.3.5",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.1",
+    "vue-tsc": "^3.4.1"
   }
 }

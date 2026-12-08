@@ -3,6 +3,7 @@
 !vue3-frontend/
 !deploy/docker/frontend-nginx.conf
 vue3-frontend/node_modules
+vue3-frontend/package-lock.json
 vue3-frontend/dist
 vue3-frontend/logs
 vue3-frontend/.env*

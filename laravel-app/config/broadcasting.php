@@ -40,9 +40,15 @@ return [
                 'port' => env('REVERB_PORT', 443),
                 'scheme' => env('REVERB_SCHEME', 'https'),
                 'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
+                // Per-request timeout of the Pusher SDK (its default is 30s)
+                'timeout' => (int) env('REVERB_PUBLISH_TIMEOUT', 5),
             ],
             'client_options' => [
-                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
+                // Publishing goes to Reverb on the internal network: fail fast instead of holding a
+                // PHP-FPM worker for 30s when a node hangs. ChatBroadcaster reports the failure,
+                // the change is already saved, and clients resync when their socket reconnects.
+                'connect_timeout' => (int) env('REVERB_PUBLISH_CONNECT_TIMEOUT', 2),
+                'timeout' => (int) env('REVERB_PUBLISH_TIMEOUT', 5),
             ],
         ],
 

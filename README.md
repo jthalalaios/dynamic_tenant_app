@@ -40,9 +40,9 @@ Both share authentication, role-based access control, team administration, a rea
 - **Fine-grained permissions.** 30 permissions in 10 groups, roles editable from the UI. The API enforces them, and the UI only hides what it can't use.
 - **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
-- **Production-minded Docker stack.** Migrations run on every boot, there are health-checked service dependencies, and nginx load-balances websockets across two Reverb nodes (Redis pub/sub).
+- **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub). Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
 - **Built for 100k+ users.** Indexed, column-selective queries; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
-- **Tested.** 118 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Tested.** 122 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -52,44 +52,63 @@ Both share authentication, role-based access control, team administration, a rea
 flowchart LR
     Browser["Browser<br/>Vue 3 SPA :5173"]
     subgraph Docker
-        Vite["vue3-frontend<br/>Vite dev server"]
-        Nginx["nginx :8080"]
-        App["laravel-app<br/>PHP-FPM + queue worker + scheduler"]
-        Reverb["reverb<br/>WebSocket server"]
-        PG[("PostgreSQL 18")]
-        Redis[("Redis")]
+        Vite["vue3-frontend<br/>Vite dev server (Node 24)"]
+        Nginx["nginx :8080<br/>load balancer"]
+        App["laravel-app × API_REPLICAS<br/>PHP 8.6 FPM"]
+        Reverb["reverb × REVERB_REPLICAS<br/>WebSocket servers"]
+        Queue["queue<br/>queue:work"]
+        Sched["scheduler<br/>schedule:work"]
+        PG[("PostgreSQL 19")]
+        Redis[("Redis 8.12")]
     end
     Browser -- "HTML / JS" --> Vite
     Browser -- "REST /api/v1 (Bearer token)" --> Nginx
     Browser -- "WebSocket /app/{key}" --> Nginx
-    Nginx -- "FastCGI" --> App
-    Nginx -- "proxy" --> Reverb
+    Nginx -- "FastCGI, least_conn" --> App
+    Nginx -- "proxy, least_conn" --> Reverb
     App -- "publish events" --> Reverb
+    Queue -- "publish events" --> Reverb
+    Reverb <-- "pub/sub" --> Redis
     App --> PG
     App --> Redis
+    Queue --> Redis
+    Sched --> Redis
 ```
 
 | Layer | Technology |
 |---|---|
-| API | Laravel 13, PHP 8.5, Laravel Passport (personal access tokens), Pest |
-| Realtime | Laravel Reverb 1.x (Pusher protocol), Laravel Echo 2 + pusher-js |
-| Frontend | Vue 3.5, TypeScript, Vite 8, Pinia, Vue Router, vue-i18n, PrimeVue 4 (Aura) |
-| Data | PostgreSQL 18, Redis |
-| Infra | Docker Compose, nginx, PHP-FPM, Node 22 |
+| API | Laravel 13.45, PHP 8.6 (FPM), Laravel Passport 13 (personal access tokens), Pest 5 |
+| Realtime | Laravel Reverb 1.14 (Pusher protocol, `ext-ev` epoll loop), Laravel Echo 2 + pusher-js |
+| Frontend | Vue 3.5, TypeScript 6 (strict, vue-tsc), Vite 8, Pinia, Vue Router 5, vue-i18n 11, PrimeVue 4 (Aura) |
+| Data | PostgreSQL 19, Redis 8.12 (client: `predis/predis`) |
+| Infra | Docker Compose, nginx 1.31 (edge load balancer), Node 24 LTS; Kubernetes with Gateway API / Envoy Gateway ([deploy/k8s](deploy/k8s/README.md)) |
 
 ### Docker services
 
 | Service | Role | Host port |
 |---|---|---|
-| `vue3-frontend` | Vite dev server for the SPA | `5173` |
-| `nginx` | Serves the API and proxies websockets (`/app/*`) to Reverb | `8080` |
-| `laravel-app` | PHP-FPM. On boot it installs dependencies if needed, runs migrations, syncs permissions, seeds on first boot, and starts the queue worker and scheduler | – |
-| `reverb` | WebSocket servers (`REVERB_REPLICAS`, default 2), built from the same image as `laravel-app`; nginx balances sockets across them, Redis pub/sub connects them | via nginx |
-| `postgres` | Database | `5438` |
-| `redis-alpine` | Redis (password protected): cache, queue, sessions, rate limits, Reverb pub/sub | `127.0.0.1:6379` |
+| `nginx` | Edge load balancer: the API (FastCGI) across the `laravel-app` replicas, websockets (`/app/*`) across the `reverb` replicas. Both upstreams re-resolve through Docker DNS, so scaling needs no reload | `8080` |
+| `laravel-app` | PHP-FPM API, `API_REPLICAS` containers (default 2). On boot each one takes a release lock shared by the replicas and runs the release once: dependencies if missing, Passport keys, migrations, permission sync, seed on first boot. Then FPM starts | via nginx |
+| `queue` | Redis queue worker (mail, broadcasts), recycled hourly | – |
+| `scheduler` | `schedule:work`: `presence:close-stale` every 5 minutes, `passport:purge` daily (both `onOneServer`) | – |
+| `reverb` | WebSocket servers (`REVERB_REPLICAS`, default 2), same image as `laravel-app`; Redis pub/sub connects them | via nginx |
+| `vue3-frontend` | Vite dev server for the SPA (runs as the unprivileged `node` user) | `5173` |
+| `postgres` | PostgreSQL 19 | `127.0.0.1:5438` |
+| `redis-alpine` | Redis (password protected, AOF): cache, queue, sessions, rate limits, Reverb pub/sub | `127.0.0.1:6379` |
 | `vue3-doctor`, `vue3-market` | Optional standalone single-theme frontends (`--profile standalone`) | `5174`, `5175` |
 
-`laravel-app` only reports *healthy* once migrations have succeeded and PHP-FPM is listening, and nginx and Reverb wait for that.
+`laravel-app` only reports *healthy* once the release has succeeded and PHP-FPM is listening; nginx, `queue`, `scheduler` and `reverb` wait for that. Scale at runtime with `docker compose up -d --no-recreate --scale laravel-app=3 --scale reverb=3`.
+
+### Load balancing and websocket scale-out
+
+| Concern | How it works |
+|---|---|
+| API | nginx `least_conn` across every `laravel-app` replica. Replicas are found through Docker DNS (refreshed every 2s), so scaling needs no nginx reload. |
+| Failover | A stopped replica drops packets instead of refusing them, so nginx gives each connect 1s and then retries the request on another replica (`fastcgi_next_upstream` / `proxy_next_upstream`). With an API replica and a Reverb node stopped under load, every request still succeeded. |
+| Websockets | Browsers connect to any Reverb node; nginx balances them `least_conn` (9 sockets on 3 nodes → 3/3/3). No sticky sessions needed. |
+| Pub/sub | `REVERB_SCALING_ENABLED=true`: each node publishes to Redis what it receives (Laravel broadcasts, whispers, presence joins and leaves) and delivers what the others publish. Presence rosters and the Reverb HTTP API are answered across all nodes. |
+| Redis restart | Reverb resubscribes and the queue worker reconnects; nothing needs a restart. |
+| Publishing | Laravel publishes to `reverb:8080` (any node) with a 2s connect / 5s request timeout (`REVERB_PUBLISH_*`), so a hung node can't stall API requests; the change is saved either way and clients resync on reconnect. |
 
 ---
 
@@ -106,6 +125,12 @@ flowchart LR
    ```
 
 4. Open **http://localhost:5173**.
+
+**Upgrading an existing checkout** (from the PHP 8.5 / PostgreSQL 18 / Node 22 stack):
+
+- PostgreSQL 19 cannot read an 18 data directory and refuses to start on it. Run `configuration/postgres/upgrade-major.sh` once: it stops the stack, dumps the database with the 18 image, checks the dump, restores it into 19 and starts everything again (the dump stays in `backups/`, git-ignored).
+- The frontends use new `*-node24-modules` volumes (Node 24, non-root). The old ones can go: `docker volume rm vue3-frontend-node-modules vue3-doctor-node-modules vue3-market-node-modules vue3-frontend-data-logs`.
+- Rebuild the images: `docker compose up -d --build --wait`.
 
 On first boot the database is migrated and seeded with demo data. Every demo account's password is `password`:
 
@@ -136,6 +161,7 @@ docker compose --profile standalone up -d
 | `POSTGRES_DB_DATABASE`, `POSTGRES_DB_USERNAME`, `POSTGRES_DB_PASSWORD` | Database name and credentials |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_HOST_PORT` | Redis |
 | `HTTP_HOST_PORT`, `HTTP_PORT` | nginx (API and websockets) |
+| `API_REPLICAS`, `REVERB_REPLICAS` | PHP-FPM and Reverb containers behind nginx (default 2 each) |
 | `VITE_API_URL`, `VITE_PORT` | Where the SPA reaches the API (e.g. `http://localhost:8080/api`) |
 | `VITE_APP_THEMES`, `VITE_THEME_HOSTS` | Themes offered by the multi-theme SPA; theme per hostname |
 | `TENANCY_THEMES` | Themes the backend serves (empty = all) |
@@ -143,7 +169,7 @@ docker compose --profile standalone up -d
 | `FRONTEND_URL_DOCTOR`, `FRONTEND_URL_MARKETPLACE` | Only when the standalone frontends run: where emailed links point |
 | `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET` | Reverb credentials (the key is public; keep the secret private) |
 | `REVERB_PUBLIC_HOST`, `REVERB_PUBLIC_PORT`, `REVERB_PUBLIC_SCHEME` | Where browsers open the websocket (nginx) |
-| `REVERB_ALLOWED_ORIGINS` | Hosts allowed to connect (`*` in development) |
+| `REVERB_ALLOWED_ORIGINS` | Browser origins (hosts) allowed to open a socket (`localhost`; never `*` outside local experiments) |
 
 ### `laravel-app/.env` (Laravel)
 
@@ -158,7 +184,7 @@ docker compose --profile standalone up -d
 | `AUTH_VERIFICATION_TTL_MINUTES` | `1440` |
 | `PRESENCE_TIMEOUT_MINUTES` | `5` |
 
-Docker passes the database, Redis, Reverb and theme settings into the container, and those override `laravel-app/.env`.
+Docker passes the database, Redis (`REDIS_CLIENT=predis`, cache / queue / sessions on Redis), Reverb and theme settings into the containers, and those override `laravel-app/.env`.
 
 ---
 
@@ -302,12 +328,15 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 
 ```
 .
-├── docker-compose.yml
+├── docker-compose.yml       # development stack (load balanced, see above)
 ├── configuration/
-│   ├── app_conf/          # PHP image (Dockerfile, entrypoint.sh: migrate on boot)
-│   ├── fronted_conf/      # Node image for the SPA
-│   ├── nginx/             # API + websocket proxy
-│   └── postgres/          # init.sql
+│   ├── app_conf/          # PHP 8.6 dev image (Dockerfile, entrypoint.sh: locked release, then FPM)
+│   ├── fronted_conf/      # Node 24 dev image for the SPA
+│   ├── nginx/             # edge load balancer: API upstream + websocket upstream
+│   └── postgres/          # upgrade-major.sh (PostgreSQL major upgrades of the compose volume)
+├── deploy/
+│   ├── docker/            # production images (PHP 8.6 Alpine app, static SPA on nginx)
+│   └── k8s/               # Kustomize: base, components, overlays (local kind, production)
 ├── laravel-app/
 │   ├── app/
 │   │   ├── Authorization/       # roles, permission registry, cache, sync
@@ -358,14 +387,18 @@ The app is sized for workspaces with 100,000+ members. Measured on the compose s
 ## Development
 
 ```bash
-# Backend tests (in-memory SQLite, never touches the real database)
+# Backend tests (in-memory SQLite, never touches the real database): 122 tests
 docker compose exec -u www-data laravel-app php artisan test
+
+# Dependency audits
+docker compose exec -u 1000:1000 -e COMPOSER_HOME=/tmp/composer laravel-app composer audit
+docker compose exec vue3-frontend npm audit
 
 # Frontend type-check and production build
 docker compose exec vue3-frontend npx vue-tsc --noEmit
 docker compose exec vue3-frontend npm run build
 
-# Migrations (also run automatically on every container start)
+# Migrations (also run automatically on every start, once across the API replicas)
 docker compose exec -u www-data laravel-app php artisan migrate
 
 # Re-sync permissions (also on every start); --roles resets system roles to config
@@ -376,18 +409,40 @@ docker compose exec -u www-data laravel-app php artisan db:seed --class=ChatDemo
 
 # Logs (Laravel logs live in the laravel-app-data-logs volume)
 docker compose exec laravel-app tail -f storage/logs/laravel.log
-docker compose logs -f reverb
+docker compose logs -f laravel-app queue scheduler reverb
 ```
 
-- **Scheduled tasks:** `presence:close-stale` every 5 minutes, and `passport:purge` daily. Both run inside `laravel-app`.
-- **Queue:** a `database` queue worker runs inside `laravel-app`. Chat events are broadcast immediately and don't use the queue.
+- **Composer packages** are installed as your host user, so files stay yours: `docker compose exec -u 1000:1000 -e COMPOSER_HOME=/tmp/composer laravel-app composer require …`
+
+### Dependencies (no lock files in git)
+
+`composer.lock` and `package-lock.json` are not versioned (`.gitignore`). They are resolved from `composer.json` / `package.json` when the containers run:
+
+| Where | What happens |
+|---|---|
+| `laravel-app` boot | When `laravel-app/composer.lock` or `vendor/` is missing, the first replica resolves them (under the release lock) as the owner of the project folder, so the files stay yours |
+| `vue3-frontend` boot | `npm install` resolves `package.json` into the `node_modules` volume and writes `vue3-frontend/package-lock.json` |
+| Image builds | Every build resolves from scratch and ignores any host lock file; production builds fail on known advisories (`composer audit`, `npm audit --audit-level=high`) |
+
+The version floors in `composer.json` / `package.json` are the versions this stack was tested with, so a fresh resolve never goes below them. To move to the newest allowed releases: delete the lock file and restart the container (`rm laravel-app/composer.lock && docker compose restart laravel-app queue scheduler reverb`), or rebuild the images with `--no-cache`. Two builds on different days can resolve different patch versions: run the test suite after a rebuild.
+- **Scheduled tasks** run in the `scheduler` service: `presence:close-stale` every 5 minutes and `passport:purge` daily.
+- **Queue:** the `queue` service works the Redis queue (mail). Chat events are broadcast immediately and don't use the queue. After changing job or mail code: `docker compose restart queue`.
 - **When to restart Reverb:** only after changing `config/reverb.php` or the `REVERB_*` values (`docker compose restart reverb`).
 
 ---
 
 ## Notes
 
+<<<<<<< HEAD
 - **Guzzle stays on 7.x.** Laravel Reverb 1.x requires `guzzlehttp/psr7 ^2`; move back to Guzzle 8 once a Reverb release supports psr7 3.
 - **Before going to production:** set `APP_ENV=production`, use your own Reverb keys, restrict `REVERB_ALLOWED_ORIGINS`, put a password on Redis, serve everything over HTTPS (`REVERB_PUBLIC_SCHEME=https`), and review `composer audit`.
 - **Never commit the `.env` files:** they hold the database password, the Reverb secret and SMTP credentials.
 - Used opus 5.5.
+=======
+- **Reverb on PHP 8.6.** PHP 8.6 made `unserialize('')` emit a warning, and Reverb (1.14.0, and its main branch) unserializes a missing field on the metrics messages its nodes exchange. Laravel turns the warning into an exception, so with several Reverb nodes presence channels broke (no roster across nodes, members dropped right after joining). `app/Reverb/PubSubIncomingMessageHandler.php` fixes it without touching `vendor/`; `tests/Feature/RealtimeScalingTest.php` starts failing on purpose once Reverb fixes it upstream, which is the signal to delete the override.
+- **Redis client: predis.** PHP 8.6 images no longer ship PECL, and no stable phpredis release builds on PHP 8.6 yet (6.3.0 fails, 6.4.0 is a release candidate), so Laravel talks to Redis through `predis/predis`. When phpredis 6.4.0 is stable it can come back: `pie install phpredis/phpredis:^6.4` in both Dockerfiles and `REDIS_CLIENT=phpredis`.
+- **PHP extensions** are built with [PIE](https://github.com/php/pie) (`ev`) and from the PHP sources (`mbstring`, which PHP 8.6 images no longer include). PIE downloads from GitHub; if a build hits GitHub's anonymous rate limit, pass `--secret id=github_token,env=GITHUB_TOKEN`.
+- **Pinned versions:** PHP 8.6.0, PostgreSQL 19.0, Redis 8.12.1, nginx 1.31.10 (1.31.7 unprivileged in Kubernetes), Node 24.23.0, Composer 2.11.3. Bump tags deliberately: Redis and PostgreSQL cannot read data files written by a newer version. PHP and npm packages are not locked in git (see [Dependencies](#dependencies-no-lock-files-in-git)).
+- **Before going to production:** use the Kubernetes setup ([deploy/k8s](deploy/k8s/README.md)) with `APP_ENV=production`, your own Reverb keys, `REVERB_ALLOWED_ORIGINS` restricted to your host, HTTPS everywhere, and secrets from a secret manager. Dependency audits (`composer audit`, `npm audit`) were clean at the time of this upgrade.
+- **Never commit secrets:** `laravel-app/.env` and the Kubernetes `secrets/` folders are git-ignored. The root `.env` is tracked and only holds local development values; never put real credentials there.
+>>>>>>> e25b5c5 (version_2_2: changes on docker stacks with the latest php8.6 fpm , postgres-alpine, nginx-alpine, node24 and do the changes for load balancer with pub/sub websocket and redis)

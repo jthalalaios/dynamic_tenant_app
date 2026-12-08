@@ -1,0 +1,7 @@
+# Installed / generated inside the containers
+node_modules/
+dist/
+logs/
+*.local
+.env*.local
+.vite/

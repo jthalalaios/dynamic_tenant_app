@@ -8,13 +8,19 @@ vue3-frontend
 configuration/postgres
 configuration/nginx
 configuration/fronted_conf
+deploy
+backups
 .env
+.git
 
 # Node artifacts
 laravel-app/node_modules
 
-# Rebuilt by the composer_builder stage; host copies would be merged over it
+# Rebuilt by the vendor stage; host copies would be merged over it
 laravel-app/vendor
+# Resolved inside the image; a host lock (written by the dev containers) must not replace it
+laravel-app/composer.lock
+laravel-app/package-lock.json
 
 # Laravel runtime & sensitive files
 laravel-app/.env

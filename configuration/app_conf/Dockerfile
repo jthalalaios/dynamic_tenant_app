@@ -1,87 +1,86 @@
-# Single source of truth for the PHP runtime (latest PHP 8.5 FPM on Debian 13 "trixie")
-ARG PHP_IMAGE=php:8.5.12-fpm-trixie
+# syntax=docker/dockerfile:1.7
+#
+# Development image of the Laravel app (docker-compose.yml): PHP 8.6 FPM on Debian 13 "trixie".
+# The code is bind-mounted over /var/www/html at runtime; the image still carries a vendor/ so
+# it also boots without one on the host. Production uses deploy/docker/app.Dockerfile (Alpine).
+ARG PHP_IMAGE=php:8.6.0-fpm-trixie
+ARG COMPOSER_IMAGE=composer/composer:2.11.3-bin
+# PIE (PHP Installer for Extensions): PHP 8.6 images no longer ship PECL
+ARG PIE_IMAGE=ghcr.io/php/pie:1.6.1-bin
+
+FROM ${COMPOSER_IMAGE} AS composer
+FROM ${PIE_IMAGE} AS pie
 
 # =========================
-# Stage 1: PHP Composer Builder
+# PHP + extensions (shared by both stages below)
 # =========================
-FROM ${PHP_IMAGE} AS composer_builder
+FROM ${PHP_IMAGE} AS php-base
+
+# Same extension set as the production image:
+#   mbstring   required by Laravel; no longer compiled into the PHP 8.6 base images
+#   pdo_pgsql  PostgreSQL          bcmath, intl, zip   framework / packages
+#   pcntl      queue worker signals (graceful stop)
+#   ev         Reverb's epoll event loop (stream_select stops at 1,024 sockets)
+# Redis is spoken by predis/predis (REDIS_CLIENT=predis): no stable phpredis release builds on
+# PHP 8.6 yet (6.3.0 fails, 6.4.0 is still an RC). Once 6.4.0 is stable it can come back with
+# `pie install phpredis/phpredis:^6.4` and REDIS_CLIENT=phpredis.
+# Build-only packages are purged in the same layer; the runtime libraries they pulled in stay.
+# PIE fetches the extension sources from GitHub (pass a GITHUB_TOKEN secret if rate limited).
+COPY --from=pie /pie /usr/local/bin/pie
+RUN --mount=type=secret,id=github_token,required=false \
+    set -eux; \
+    if [ -s /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        git unzip \
+        libonig5 libpq5 libicu76 libzip5 \
+        libonig-dev libpq-dev libicu-dev libzip-dev; \
+    docker-php-ext-install -j"$(nproc)" mbstring pdo_pgsql bcmath intl pcntl zip; \
+    pie install --no-interaction osmanov/pecl-ev:^1.3; \
+    apt-get purge -y --auto-remove libonig-dev libpq-dev libicu-dev libzip-dev; \
+    rm -rf /var/lib/apt/lists/* /root/.pie /root/.cache; \
+    # an extension that fails to load is only a startup warning: fail the build on it
+    if php -m 2>&1 | grep -qi 'warning'; then php -m; exit 1; fi; \
+    for ext in mbstring pdo_pgsql bcmath intl pcntl zip ev; do php -m | grep -qix "$ext"; done
+
+COPY --from=composer /composer /usr/local/bin/composer
+
+# =========================
+# Composer dependencies (dev included: pest, pail, boost)
+# =========================
+FROM php-base AS vendor
 
 WORKDIR /app
+COPY laravel-app/composer.json ./
+# No lock file is versioned: dependencies resolve here, to the newest versions composer.json
+# allows (Composer refuses versions with known security advisories). Cached until composer.json
+# changes; `docker compose build --no-cache laravel-app` picks up newer releases.
+# Scripts need the application code (artisan), so they run after it is copied.
+RUN composer update --prefer-dist --no-scripts --no-autoloader --no-interaction --no-progress
 
-# Install system dependencies for Laravel & PHP extensions
-RUN apt-get update && apt-get install -y \
-    git unzip zip curl libpng-dev libjpeg62-turbo-dev libfreetype6-dev \
-    libonig-dev libxml2-dev libzip-dev libpq-dev libicu-dev \
-    && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install pdo pdo_pgsql pgsql mbstring bcmath exif pcntl gd zip intl \
-    && curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# Copy Laravel code
-COPY laravel-app/ .
-
-# Install Composer dependencies (with dev for development)
-RUN composer install --prefer-dist --optimize-autoloader
+COPY laravel-app/ ./
+RUN composer dump-autoload --optimize --no-interaction
 
 # =========================
-# Stage 2: Final PHP-FPM image
+# Runtime
 # =========================
-FROM ${PHP_IMAGE}
+FROM php-base
 
 WORKDIR /var/www/html
 
-# Install PHP extensions and dependencies (NO Node.js here)
-RUN apt-get update && apt-get install -y \
-    git curl unzip zip \
-    libpng-dev libjpeg62-turbo-dev libfreetype6-dev \
-    libonig-dev libxml2-dev libzip-dev \
-    libpq-dev libicu-dev \
-    && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install \
-        pdo pdo_pgsql pgsql mbstring bcmath exif pcntl gd zip intl \
-    && pecl install redis \
-    && docker-php-ext-enable redis \
-    # ext-ev: Reverb's event loop on epoll. Without it ReactPHP falls back to stream_select,
-    # which cannot watch more than 1024 sockets per process
-    && pecl install ev \
-    && docker-php-ext-enable ev \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=vendor /app /var/www/html
 
-# Copy application code
-COPY laravel-app/ /var/www/html
+# Stored uploads and pre-built caches never ship in the image
+RUN set -eux; \
+    rm -rf public/uploads bootstrap/cache/*.php; \
+    mkdir -p storage/framework/views storage/framework/cache storage/framework/sessions \
+             storage/logs storage/app/public bootstrap/cache; \
+    chown -R www-data:www-data storage bootstrap/cache; \
+    chmod -R 775 storage bootstrap/cache; \
+    echo "sys_temp_dir=/tmp" > "$PHP_INI_DIR/conf.d/temp.ini"
 
-# Remove uploaded/stored images — these should be provided via volume at runtime
-RUN rm -rf /var/www/html/public/uploads
+COPY --chmod=0755 configuration/app_conf/entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# delete any pre-generated config/packages caches that might have been
-# committed to the repo; we always rebuild them at runtime so the
-# container should start with a clean slate.
-RUN rm -rf /var/www/html/bootstrap/cache/* || true
-
-# Copy vendor from Composer stage
-COPY --from=composer_builder /app/vendor ./vendor
-
-# Copy Composer binary so the entrypoint can run `composer install`
-# when the vendor folder is wiped (e.g. bind-mount without vendor present)
-COPY --from=composer_builder /usr/local/bin/composer /usr/local/bin/composer
-
-# /bin/sh (dash) has no brace expansion, so list each directory explicitly
-RUN mkdir -p storage/framework/views storage/framework/cache storage/framework/sessions \
-        storage/logs storage/app/public bootstrap/cache \
-    && chown -R www-data:www-data storage bootstrap/cache \
-    && chmod -R 775 storage bootstrap/cache \
-    && chmod -R 777 storage/framework/sessions \
-    && chmod 1777 /tmp
-
-# Optional: set PHP system temp dir explicitly
-RUN echo "sys_temp_dir=/tmp" >> /usr/local/etc/php/conf.d/temp.ini
-
-COPY configuration/app_conf/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
-
-# Expose PHP-FPM port
 EXPOSE 9000
 
-# Use entrypoint
 ENTRYPOINT ["entrypoint.sh"]
