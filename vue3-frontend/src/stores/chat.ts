@@ -42,7 +42,7 @@ function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMes
  *   changed", and we re-fetch the list the API filters for us.
  * - `presence-chat.room.{room}`: who has the open room on screen, plus "typing".
  *
- * Live rooms (`keeps_history: false`, the Global room) store nothing server side: there is no
+ * Live rooms (`keeps_history: false`: every room but Announcements) store nothing server side: there is no
  * history to load and no read marker to sync. Their list is what arrived since the chat
  * started (capped), and their unread count lives here only.
  *

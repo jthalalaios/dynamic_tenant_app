@@ -145,7 +145,7 @@ describe('preferred currency', function () {
         app(PermissionSynchronizer::class)->syncPermissions();
 
         $this->postJson('/api/v1/auth/register', [
-            'type' => 'marketplace', 'name' => 'Guest', 'email' => 'guest@example.com', 'password' => 'Str0ng-Passw0rd!', 'currency' => 'CHF',
+            'type' => 'marketplace', 'name' => 'Guest', 'email' => 'guest@example.com', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!', 'currency' => 'CHF',
         ])->assertCreated()->assertJsonPath('session.preferences.currency', 'CHF');
     });
 });

@@ -3,7 +3,7 @@
 One **Laravel 13** API and one **Vue 3** single-page app that serve two branded products from the same codebase:
 
 - **Clinic** (`doctor` theme): patients, appointments, check-in (doctors for everyone while on duty, patients for their own visits), reports.
-- **Shop** (`marketplace` theme): products, stock, orders, sales insights.
+- **Shop** (`marketplace` theme): a public storefront with a cart, customer checkout and "My orders", plus products, stock, orders and sales insights for staff.
 
 Both share authentication, role-based access control, team administration, a real-time chat (Laravel Reverb) and branded, bilingual (English / Greek) emails. Everything runs with one `docker compose up`.
 
@@ -39,18 +39,19 @@ Both share authentication, role-based access control, team administration, a rea
 ## Highlights
 
 - **Two products, one codebase.** The tenant type (`doctor` / `marketplace`) picks the menu, the features, the colours, and the email templates.
-- **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a **Member** (chat, plus their own visits in the clinic); administrators promote them.
-- **Everyone lands on Home.** After signing in, signing up or confirming the email, users land on the home page with their full menu (Home first, then every page their roles open); its main button opens the first of those pages and is named after it ("Open Dashboard", or "Open Chat" for a member).
-- **Fine-grained permissions.** 33 permissions in 10 groups, roles editable from the UI, plus per-record policies (a patient acts on their own visits only). The API enforces them and tells the UI what each user may do with each row, so users only see actions they can take.
-- **Real-time chat.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators, unread badges, and mute and lock moderation.
+- **One workspace per theme.** Everyone who signs up joins *Acme Clinic* or *Acme Market* as a **Member** (chat, plus their own visits in the clinic, or their own cart and orders in the shop); administrators promote them.
+- **Everyone lands on Home.** After signing in, signing up or confirming the email, users land on the home page with their full menu (Home first, then every page their roles open); its main button opens the first of those pages and is named after it ("Open Dashboard" for staff, "Open Shop" for a shop member).
+- **Fine-grained permissions.** 34 permissions in 11 groups, roles editable from the UI, plus per-record policies (a patient acts on their own visits only). The API enforces them and tells the UI what each user may do with each row, so users only see actions they can take.
+- **Real-time chat without history.** Rooms with audiences (everyone, admins only, specific roles), presence, typing indicators and mute and lock moderation. Messages are delivered live and never stored, except in **Announcements**, which keeps its history.
+- **A shop anyone can browse.** Guests browse the paginated catalogue and fill a cart kept in the browser; checking out needs an account, and the cart follows them into it (merged on sign-in or sign-up). Customers' carts live on the server, so they follow the account across devices.
 - **Branded emails.** Verification and password-reset emails are designed per theme, sent as the organization, and written in the recipient's language.
 - **Load-balanced Docker stack.** nginx balances the API across PHP-FPM replicas and websockets across Reverb nodes (Redis pub/sub), and two queue workers share the jobs. Migrations run on every boot, once across replicas (a release lock), and every service is health-checked.
 - **Closed by default.** Only this machine and the addresses in `ALLOWED_IPS` reach the stack (nginx and the Vite dev servers); Kubernetes applies the same allow-list at the gateway. Everyone else gets `403`.
-- **Built for 100k+ users.** Indexed, column-selective queries; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
+- **Built for 100k+ users.** Indexed, column-selective queries (trigram indexes behind every "contains" search, an index behind every list's sort and every foreign key); paginated API resources; dashboards computed in one aggregate query per table; keyset-paginated chat directory; Redis for cache, queue, sessions, rate limits and websocket fan-out; Kubernetes manifests behind a Gateway API load balancer ([deploy/k8s](deploy/k8s/README.md)).
 - **Multi-currency and card payments.** EUR base currency, per-user display currency with correct decimals per currency (JPY 0, KWD 3), hourly exchange rates, and a pluggable payment provider (Stripe by default) for orders and visit fees.
 - **Pictures for every member and product.** Uploads are validated before decoding, re-encoded to WebP at fixed sizes (metadata stripped), deduplicated per workspace and served by nginx with immutable caching. Limits live in one place (`.env`) and reach nginx, PHP and Laravel when the containers start.
 - **Predictable frontend state.** Every table is a Pinia store (rows, page, filters) with race-free requests, so a table comes back where you left it, and its page and filters live in the URL (shareable, survive reloads).
-- **Tested.** 227 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
+- **Tested.** 250 backend feature tests (Pest), strict TypeScript with vue-tsc, including checks for unknown components.
 
 ---
 
@@ -259,7 +260,7 @@ All permissions are defined in `config/permissions.php` and synced to the databa
 |---|---|
 | Common | `users.*`, `roles.*`, `chat.view`, `chat.mute`, `chat.manage` |
 | Clinic | `patients.*`, `appointments.*` (including `appointments.check-in`: any visit, `appointments.self`: own visits, and `appointments.pay`), `presence.toggle`, `reports.view` |
-| Shop | `products.*`, `orders.view/create/update/pay`, `marketing.view` |
+| Shop | `products.*`, `orders.view/create/update/pay`, `marketing.view`, `shop.cart` (own cart and orders) |
 
 System roles created for every workspace:
 
@@ -268,9 +269,9 @@ System roles created for every workspace:
 | Administrator | Administrator | Everything, including team and roles |
 | Doctor | Store manager | Day-to-day work, plus `chat.mute`; doctors check in anyone |
 | Receptionist | Sales associate | Front-line work, chat; receptionists book and reschedule, and check in only their own visits |
-| Member | Member | Chat (self-registered users); clinic members also check in, undo or cancel their own visits |
+| Member | Member | Chat (self-registered users); clinic members also check in, undo or cancel their own visits; shop members shop with their own cart and orders (`shop.cart`, which store managers and sales associates hold too) |
 
-On upgrade, a migration removes `appointments.check-in` from existing workspaces' system Receptionist roles, and `permissions:sync` grants them the new `appointments.self`.
+On upgrade, a migration removes `appointments.check-in` from existing workspaces' system Receptionist roles, and `permissions:sync` grants them the new `appointments.self`. The same sync grants the new `shop.cart` to the existing shop system roles that hold it by default (custom roles are left alone).
 
 Administrators can create custom roles from a permission matrix. System roles can't be deleted or have their admin flag changed. The last active administrator can't be removed or demoted. Permissions are cached per user and invalidated per workspace the moment roles change.
 
@@ -299,9 +300,22 @@ Administrators can create custom roles from a permission matrix. System roles ca
 
 ### Shop
 
-- **Dashboard:** products, active products, units in stock, low-stock items, today's orders, pending orders and revenue, plus recent orders and a low-stock list.
+**Storefront (everyone)**
+
+- **Catalogue** (`/shop`, public): the shop's active products, server paginated (12 per page), with search (name or SKU), category and "in stock only" filters, all kept in the URL. Home shows the first in-stock products in its carousel. Cards show the product picture, price (with the approximate amount in the viewer's currency) and stock (*In stock*, *Only N left*, *Sold out*).
+- **Cart** (`/cart`, navbar badge with the item count):
+  - **Guests** (and accounts still confirming their email) keep the cart in the browser (`localStorage`): adding to it never needs an account. Quantities are capped by the stock (and 99 per product, 50 products per cart, like the API).
+  - **Customers** (`shop.cart`: members, sales associates, store managers, administrators) keep it on the API (`cart_items`, one row per product), so it follows the account across devices. Every change answers with the whole cart.
+  - **Checking out needs an account.** A guest's *Check out* offers to create an account or sign in and brings them back to the cart. The guest cart is **merged** into the account's as soon as it can use one (sign-in, sign-up, or email confirmed): quantities add up, capped by the stock; products no longer for sale are skipped, so an outdated browser cart never blocks signing in.
+  - Lines that can no longer be bought as they stand (taken off sale, short of stock) are flagged and must be fixed before checking out; deleted products drop out by themselves.
+  - The subtotal is shown in the viewer's display currency, converted the way checkout will (unit price rounded once, times the quantity).
+- **Checkout** turns the cart into a **pending order** billed to the customer (name and email from the account), in their display currency, and empties the cart, in one transaction: stock is locked, checked and taken by the same code as staff orders. Two checkouts of the same cart (double click, two tabs) never place two orders: cart changes are serialized per account and the second finds the cart empty. Nothing is reserved while products sit in a cart.
+- **My orders** (`/market/my-orders`, `shop.cart`): the customer's own orders (newest first, with their lines), paid by card or cancelled while pending and unpaid (the stock goes back on sale). Another customer's order answers 404. Staff see every order, customers' included, on the Orders page, so the menu shows *My orders* to customers only.
+
+**Back office (staff)**
+
+- **Dashboard:** products, active products, units in stock, low-stock items, today's orders, pending orders and revenue (two aggregate queries in all), plus recent orders and a low-stock list.
 - **Products:** catalogue with SKU, category, price, currency, stock and active flag. Prices are entered with the currency's own decimals.
-- **Guests** can browse the shop page, but adding to the cart requires signing in first.
 - **Orders:** placing an order checks stock and bills in the chosen currency (products in other currencies are converted at the current rate, and the EUR total and rate are kept on the order); orders can be paid by card; the status workflow is pending → paid → shipped → delivered, or cancelled. Actions are colour-coded pill buttons, and cancelling asks for confirmation.
 - **Insights:** best-selling products by units and revenue.
 
@@ -320,18 +334,21 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 | Room | Who can enter | History |
 |---|---|---|
-| **Global** (default) | Everyone in the workspace. It can't be deleted, and its audience can't be changed. | **None: live room** |
-| Announcements | Everyone reads; only administrators can post (locked room) | Kept |
-| Admins | Administrators only | Kept |
-| Doctors / Store managers | That role, plus administrators | Kept |
-| Custom rooms | Everyone, admins only, or specific roles | Kept |
+| **Global** (default) | Everyone in the workspace. It can't be deleted, and its audience can't be changed. | None: live room |
+| **Announcements** | Everyone reads; only administrators can post (locked room) | **Kept** (the only room that keeps history) |
+| Admins | Administrators only | None: live room |
+| Doctors / Store managers | That role, plus administrators | None: live room |
+| Custom rooms | Everyone, admins only, or specific roles | None: live room |
 
-- **Live rooms** (`chat_rooms.keeps_history = false`; the Global room of each workspace):
-  - Messages are delivered over the websocket and never written to the database. There's no history to load, no unread marker to store, and no rows piling up in the busiest room.
+The demo seeds no other rooms (the old *Front desk* and *Sales floor* demo rooms are removed by migrations), and posts its demo messages in Announcements only.
+
+- **Live rooms** (`chat_rooms.keeps_history = false`: every room except Announcements, and every room created later):
+  - Messages are delivered over the websocket and never written to the database. There's no history to load, no unread marker to store, and no rows piling up.
   - Clients keep what arrived during the session (up to 200 messages per room). The room shows a **Live** tag and says that messages aren't saved.
   - Lock, mute and rate-limit rules apply as usual.
   - For one day, only the author and room of each live message are kept in Redis (never the text), so moderators can still take a message off everyone's screen (`DELETE /chat/rooms/{room}/live-messages/{id}`, same hierarchy as for stored messages).
   - Live message IDs are milliseconds × 1000 plus an atomic Redis counter: unique across API replicas, increasing over time, and safe as JavaScript numbers.
+  - On upgrade, a migration makes every existing room but Announcements live and deletes the messages and read markers they had kept.
 
 - **Room management.** Users with `chat.manage` create and edit rooms. Administrators can set any audience; other room managers can only open rooms to everyone or to roles they hold.
 - **Access is enforced everywhere.** A room outside your audience is a 404 in the room list, the message history, the members list and by message ID. Its websocket channels refuse you too, so its messages never reach you.
@@ -341,7 +358,7 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 - Live delivery and typing indicators through presence channels.
 - **Members panel: who is here now.** It lists only the people who have the room open (the room's presence channel, cluster wide, updated live as they come and go): you first, then administrators, then by name. The search filters that online list instantly, without a request, and never pulls in the workspace's offline members (100k+ of them). Very busy rooms render the first 200 matches; typing a name narrows them.
 - Unread badges per room, and a total on the navigation link (live rooms count what arrived during the session).
-- In rooms that keep history, older messages load as you scroll up. Messages are grouped by author and day, and there's a "new messages" jump button.
+- In Announcements (the room that keeps history), older messages load as you scroll up. Messages are grouped by author and day, and there's a "new messages" jump button.
 - Drafts are kept per room. Enter sends; Shift+Enter starts a new line.
 - If the websocket drops, the page catches up after reconnecting and refreshes every 10 seconds in the meantime.
 
@@ -397,7 +414,7 @@ Real-time team chat, built on Laravel Reverb and Laravel Echo.
 
 ### Frontend data layer
 
-Every server-paginated table (team, patients, appointments, my visits, products, orders) is backed by a **Pinia list store** (`src/stores/lists`), built by one factory, `defineListStore`:
+Every server-paginated table (team, patients, appointments, my visits, products, orders, my orders) is backed by a **Pinia list store** (`src/stores/lists`), built by one factory, `defineListStore`:
 
 - **State that survives navigation.** The store holds the rows, the page, the page size and the filters, so going back to a table shows it at once, where you left it; a page older than 15 seconds is refreshed underneath.
 - **Race-free requests.** A newer request aborts the one in flight (`AbortController`), so fast typing or paging can never show an older answer. Aborted requests never raise an error toast.
@@ -405,6 +422,8 @@ Every server-paginated table (team, patients, appointments, my visits, products,
 - **The URL is part of the state.** `useListTable` binds a store to PrimeVue's lazy `DataTable` and mirrors page, page size and filters in the query string (`/admin/users?page=40&role_id=3`). Shared links, reloads and back / forward restore the table; defaults are left out, so plain URLs stay plain. Search inputs are debounced (300 ms) and capped at 100 characters.
 - **Pagination** shows first / previous / pages / next / last, a localised range (`16–30 of 100,003`) and a page-size picker (15, 30, 50).
 - **Roles** are a small cached store (`useRolesStore`) shared by the Roles page and the Team page's role filter and picker; changing a role marks the team list stale (rows show role names).
+- **Small first load.** Home is the only eager page; every other page is a lazy chunk, and the framework (Vue, router, Pinia, i18n) ships in its own long-lived `vendor-vue` chunk, so a release only invalidates the app chunks.
+- **The cart** is its own store (`useCartStore`): one interface for the views whether the cart lives in the browser (guests) or on the API (customers), with the guest-to-account merge on every session it can use.
 - **Clean sign-out.** Signing out, an expired session, or another account signing in on the same tab clears every list and the roles; changing your time zone marks the lists stale (the API renders wall times in it).
 
 ---
@@ -417,11 +436,12 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
 |---|---|
 | `GET /app` | Public bootstrap: served themes, workspace names, languages, features, currencies |
 | `GET /exchange-rates` | Public: latest EUR-based rates for the supported currencies, with a `stale` flag |
-| `/payments` | `{payment}` (status), `POST webhooks/{provider}` (provider-signed, no token) |
+| `GET /shop/products` | Public: the shop's active products, paginated (`search`, `category`, `in_stock`, `ids` for a guest cart refresh, `per_page`) |
+| `/payments` | `{payment}` (status: staff see any, customers only the payments they started), `POST webhooks/{provider}` (provider-signed, no token) |
 | `/auth` | `login`, `register`, `forgot-password`, `reset-password`, `email/verify/{id}/{hash}`, `me`, `logout`, `profile`, `email/resend`, `profile/avatar` (`POST` multipart `image`, `DELETE`) |
 | `/admin` | `users`, `roles` (REST), `users/{user}/avatar` (`POST`, `DELETE`), `permissions` |
 | `/doctor` | `dashboard`, `patients` (+ `account_email` link), `appointments` (+ `check-in`: `POST` check in, `DELETE` undo; `cancel`, `status`, `payments`), `my/appointments` (`?when=upcoming\|past`), `presence` (+ `online`, `heartbeat`, `offline`, `team`), `reports/summary` |
-| `/marketplace` | `dashboard`, `products` (+ `image`: `POST`, `DELETE`), `orders` (+ `status`, `payments`), `insights/top-products` |
+| `/marketplace` | `dashboard`, `products` (+ `image`: `POST`, `DELETE`), `orders` (+ `status`, `payments`), `insights/top-products`; customers (`shop.cart`): `cart` (`GET`, `DELETE`; `items/{product}`: `PUT {quantity}`, `DELETE`; `merge`, `checkout`, all with optional `currency`), `my/orders` (+ `{order}`, `payments`, `cancel`) |
 | `/chat` | `rooms` (+ `read`, `messages`, `live-messages/{id}`), `messages/{id}`, `members`, `mutes` |
 | `POST /broadcasting/auth` | Websocket channel authorization (same token and workspace checks) |
 
@@ -462,8 +482,8 @@ The API is versioned under `/api/v1`. Responses are JSON, and errors carry a mac
     ├── vite/              # ipAllowlist.ts: the dev server's client allow-list
     └── src/
         ├── api/           # typed HTTP client + endpoints (abortable list requests)
-        ├── stores/        # auth, user, access, preferences, theme, presence, chat, currency, uploads, roles
-        │   └── lists/     # defineListStore + users, patients, appointments, my visits, products, orders
+        ├── stores/        # auth, user, access, preferences, theme, presence, chat, currency, cart, uploads, roles
+        │   └── lists/     # defineListStore + users, patients, appointments, my visits, products, orders, my orders
         ├── composables/   # useListTable (DataTable + URL), forms, notifications, payments
         ├── services/      # theme, realtime (Echo)
         ├── themes/doctor|marketplace/   # theme-specific pages
@@ -510,8 +530,8 @@ End to end through nginx (warm, dev container without config caching), any Team 
 ## Development
 
 ```bash
-# Backend tests (in-memory SQLite, never touches the real database): 227 tests
-docker compose exec -u www-data laravel-app php artisan test
+# Backend tests (in-memory SQLite, never touches the real database or its logs): 250 tests
+docker compose exec laravel-app php artisan test
 
 # Dependency audits
 docker compose exec -u 1000:1000 -e COMPOSER_HOME=/tmp/composer laravel-app composer audit
@@ -527,7 +547,7 @@ docker compose exec -u www-data laravel-app php artisan migrate
 # Re-sync permissions (also on every start); --roles resets system roles to config
 docker compose exec -u www-data laravel-app php artisan permissions:sync
 
-# Demo chat rooms and messages (idempotent)
+# Demo chat rooms and Announcements messages (idempotent)
 docker compose exec -u www-data laravel-app php artisan db:seed --class=ChatDemoSeeder
 
 # Demo pictures and bulk members on an existing database (idempotent: only fills what is missing)

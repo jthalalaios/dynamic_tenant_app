@@ -29,11 +29,14 @@ class ReportController extends Controller
             ->get()
             ->map(fn ($row) => ['label' => $row->label, 'total' => (int) $row->total]);
 
+        $byStatus = $breakdown('status');
+
         return response()->json([
             'data' => [
                 'days' => $days,
-                'total' => (clone $base)->count(),
-                'by_status' => $breakdown('status'),
+                // Every visit has exactly one status: no separate COUNT(*) needed
+                'total' => $byStatus->sum('total'),
+                'by_status' => $byStatus,
                 'by_reason' => $breakdown('reason'),
                 // Visit fees collected online over the period, in the base currency
                 'revenue_cents' => (int) Payment::query()

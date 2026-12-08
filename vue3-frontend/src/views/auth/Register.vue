@@ -25,11 +25,25 @@
       <Password inputId="password" v-model="password" toggleMask autocomplete="new-password" :placeholder="t('auth.choosePassword')" :invalid="!!form.first('password')" fluid />
       <small v-if="form.first('password')" class="field-error">{{ form.first('password') }}</small>
 
+      <label for="password_confirmation">{{ t('auth.confirmPassword') }}</label>
+      <Password
+        inputId="password_confirmation"
+        v-model="passwordConfirmation"
+        toggleMask
+        :feedback="false"
+        autocomplete="new-password"
+        :placeholder="t('auth.repeatPassword')"
+        :invalid="!!confirmationMessage"
+        @blur="confirmationChecked = true"
+        fluid
+      />
+      <small v-if="confirmationMessage" class="field-error">{{ confirmationMessage }}</small>
+
       <Button :label="t('auth.createAccount')" type="submit" :loading="submitting" />
 
       <p class="helper-text">
         {{ t('auth.alreadyHaveAccount') }}
-        <RouterLink to="/signin" class="link">{{ t('auth.signInLink') }}</RouterLink>
+        <RouterLink :to="{ name: 'signin', query: route.query.redirect ? { redirect: route.query.redirect } : {} }" class="link">{{ t('auth.signInLink') }}</RouterLink>
       </p>
     </form>
   </AuthCard>
@@ -38,15 +52,16 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
 import SelectButton from 'primevue/selectbutton'
 import AuthCard from '../../components/shared/AuthCard.vue'
 import { appApi } from '../../api'
-import { useAuthStore, usePreferencesStore, useThemeStore } from '../../stores'
+import { useAccessStore, useAuthStore, usePreferencesStore, useThemeStore } from '../../stores'
 import { landingRoute } from '../../config/navigation'
+import { safeRedirect } from '../../router/redirect'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
 import type { TenantType } from '../../types/models'
@@ -55,7 +70,9 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const prefs = usePreferencesStore()
 const themeStore = useThemeStore()
+const route = useRoute()
 const router = useRouter()
+const access = useAccessStore()
 const notify = useNotify()
 const form = useFormErrors()
 
@@ -70,6 +87,23 @@ onMounted(() => {
 const name = ref('')
 const email = ref('')
 const password = ref('')
+const passwordConfirmation = ref('')
+/** Judge the confirmation only once the user has left it (or tried to submit): not on every keystroke */
+const confirmationChecked = ref(false)
+const confirmationError = computed(() => {
+  if (!confirmationChecked.value) return undefined
+  if (!passwordConfirmation.value) return t('auth.confirmPasswordRequired')
+  // Exact comparison, like the API's `same:password`: no trimming, case-sensitive
+  return passwordConfirmation.value === password.value ? undefined : t('auth.passwordsDoNotMatch')
+})
+/** The local check first; the API's verdict only until either password is edited */
+const confirmationMessage = computed(() => confirmationError.value ?? form.first('password_confirmation'))
+watch([password, passwordConfirmation], () => {
+  if (form.errors.value.password_confirmation) {
+    const { password_confirmation: _stale, ...rest } = form.errors.value
+    form.errors.value = rest
+  }
+})
 const submitting = ref(false)
 
 const typeOptions = computed(() => themeStore.available.map((theme) => ({ value: theme.name, label: t(`themes.${theme.name}`) })))
@@ -79,20 +113,30 @@ watch(type, (next) => themeStore.setTheme(next))
 watch(() => themeStore.currentThemeName, (next) => (type.value = next))
 
 async function onSubmit() {
-  submitting.value = true
+  if (submitting.value) return
   form.clear()
+  confirmationChecked.value = true
+  if (confirmationError.value) {
+    document.getElementById('password_confirmation')?.focus()
+    return
+  }
+  submitting.value = true
   try {
     const session = await auth.register({
       type: type.value,
       name: name.value,
       email: email.value,
       password: password.value,
+      password_confirmation: passwordConfirmation.value,
       timezone: prefs.timezone,
       locale: prefs.locale,
       currency: prefs.currency
     })
-    // New accounts confirm their email first (when the API requires it), then land on home
-    await router.replace(landingRoute(session.user.must_verify_email === true))
+    // New accounts confirm their email first (when the API requires it); otherwise back where
+    // they came from (e.g. their cart), else home. A guest cart is merged into the account either way
+    const mustVerify = session.user.must_verify_email === true
+    const back = mustVerify ? null : safeRedirect(router, route.query.redirect, session.tenant.type, access.can)
+    await router.replace(back ?? landingRoute(mustVerify))
   } catch (err) {
     if (!form.capture(err)) notify.error(err, t('auth.registrationFailed'))
   } finally {

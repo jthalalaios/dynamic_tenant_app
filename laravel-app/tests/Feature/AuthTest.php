@@ -77,18 +77,18 @@ it('registers into the theme workspace as a chat-only member', function () {
         'type' => 'marketplace',
         'name' => 'Newcomer',
         'email' => 'new@sunrise.test',
-        'password' => 'Str0ng-Passw0rd!',
+        'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
         'timezone' => 'Europe/Athens',
     ])->assertCreated()
         ->assertJsonPath('session.tenant.type', 'marketplace')
         ->assertJsonPath('session.tenant.slug', config('tenancy.workspaces.marketplace.slug'))
         ->assertJsonPath('session.access.is_admin', false)
         ->assertJsonPath('session.access.roles', ['member'])
-        ->assertJsonPath('session.access.permissions', ['chat.view']);
+        ->assertJsonPath('session.access.permissions', ['chat.view', 'shop.cart']);
 
     // A second sign-up joins the same workspace: one organization per theme
     $this->postJson('/api/v1/auth/register', [
-        'type' => 'marketplace', 'name' => 'Second', 'email' => 'second@sunrise.test', 'password' => 'Str0ng-Passw0rd!',
+        'type' => 'marketplace', 'name' => 'Second', 'email' => 'second@sunrise.test', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ])->assertCreated()->assertJsonPath('session.tenant.id', $response->json('session.tenant.id'));
 
     $workspace = Tenant::query()->findOrFail($response->json('session.tenant.id'));
@@ -99,11 +99,27 @@ it('registers into the theme workspace as a chat-only member', function () {
 it('ignores a sent organization name: there is nothing to create', function () {
     $this->postJson('/api/v1/auth/register', [
         'organization' => 'My Own Clinic', 'type' => 'doctor', 'name' => 'Doc',
-        'email' => 'doc@own.test', 'password' => 'Str0ng-Passw0rd!',
+        'email' => 'doc@own.test', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ])->assertCreated()->assertJsonPath('session.tenant.slug', config('tenancy.workspaces.doctor.slug'));
 
     expect(Tenant::query()->where('name', 'My Own Clinic')->exists())->toBeFalse();
 });
+
+it('requires the password to be typed twice on sign up', function (array $confirmation) {
+    $this->postJson('/api/v1/auth/register', [
+        'type' => 'marketplace', 'name' => 'Typo', 'email' => 'typo@shop.test', 'password' => 'Str0ng-Passw0rd!',
+        ...$confirmation,
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['password_confirmation'])
+        ->assertJsonMissingValidationErrors(['password']);
+
+    expect(User::query()->where('email', 'typo@shop.test')->exists())->toBeFalse();
+})->with([
+    'missing' => [[]],
+    'empty' => [['password_confirmation' => '']],
+    'different' => [['password_confirmation' => 'Str0ng-Passw0rd?']],
+    'different case' => [['password_confirmation' => 'str0ng-passw0rd!']],
+]);
 
 it('updates profile preferences and rejects invalid timezones', function () {
     $user = $this->createUser($this->tenant, 'doctor');

@@ -6,6 +6,7 @@ export { useThemeStore } from './theme'
 export { usePresenceStore } from './presence'
 export { useChatStore } from './chat'
 export { useCurrencyStore } from './currency'
+export { useCartStore, CartFullError, CART_MAX_LINES, CART_MAX_QUANTITY, type CartViewLine } from './cart'
 export { useUploadStore, type ImageCollection, type ImageProblem } from './uploads'
 export { useRolesStore } from './roles'
 export {
@@ -15,6 +16,7 @@ export {
   useMyVisitsStore,
   useProductsStore,
   useOrdersStore,
+  useMyOrdersStore,
   resetListStores,
   invalidateListStores,
   PER_PAGE_OPTIONS,

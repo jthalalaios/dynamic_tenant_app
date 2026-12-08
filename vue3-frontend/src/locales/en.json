@@ -48,8 +48,6 @@
     "inStock": "In stock",
     "lowStock": "Only {count} left",
     "soldOut": "Sold out",
-    "rating": "Rated {rating} out of 5",
-    "signInToBuy": "Sign in to buy",
     "undoCheckIn": "Undo check-in"
   },
   "doctor": {
@@ -170,8 +168,6 @@
         "productsCaption": "{count} available to buy",
         "units": "Units in stock",
         "unitsCaption": "Across all products",
-        "cart": "In cart",
-        "cartCaption": "Items added this session",
         "lowStockCaption": "{count} products running low",
         "ordersToday": "Orders today",
         "pendingCaption": "{count} awaiting payment",
@@ -243,7 +239,9 @@
     "users": "Team",
     "roles": "Roles & permissions",
     "chat": "Chat",
-    "myVisits": "My visits"
+    "myVisits": "My visits",
+    "shop": "Shop",
+    "myOrders": "My orders"
   },
   "auth": {
     "welcomeBack": "Welcome back",
@@ -280,6 +278,9 @@
     "resetLinkInvalid": "This reset link is invalid or incomplete. Request a new one.",
     "newPassword": "New password",
     "confirmPassword": "Confirm password",
+    "repeatPassword": "Repeat your password",
+    "confirmPasswordRequired": "Please confirm your password",
+    "passwordsDoNotMatch": "Passwords do not match",
     "resetPasswordAction": "Reset password",
     "oneMoreStep": "One more step",
     "verifyEmailTitle": "Verify your email",
@@ -425,7 +426,8 @@
     "products": "Products",
     "orders": "Orders",
     "marketing": "Marketing",
-    "chat": "Live chat"
+    "chat": "Live chat",
+    "shop": "Shop (customers)"
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -591,10 +593,6 @@
     "liveHint": "Live room: messages are delivered in real time and never saved. You see what is sent while you are here.",
     "liveEmpty": "Nothing yet. Messages sent while you are here appear live and are not saved."
   },
-  "guest": {
-    "signInRequired": "Sign in required",
-    "cartNeedsAccount": "Sign in or create an account to add products to your cart."
-  },
   "currency": {
     "label": "Currency",
     "approxHint": "Approximate value in your currency, at the latest exchange rate"
@@ -644,5 +642,47 @@
       "failed": "The picture could not be uploaded. Check your connection and try again."
     },
     "savedWithoutPicture": "Saved, but the picture was not uploaded: {reason}"
+  },
+  "shop": {
+    "title": "Shop",
+    "subtitle": "Browse the catalogue and fill your cart. You only need an account to check out.",
+    "search": "Search products",
+    "allCategories": "All categories",
+    "inStockOnly": "In stock only",
+    "empty": "No products match your search.",
+    "browseAll": "Browse the shop",
+    "continueShopping": "Continue shopping"
+  },
+  "cart": {
+    "title": "Your cart",
+    "subtitle": "Review your products, then check out.",
+    "open": "Cart ({count})",
+    "empty": "Your cart is empty.",
+    "quantity": "Quantity of {name}",
+    "remove": "Remove {name}",
+    "clear": "Empty cart",
+    "clearConfirm": "Remove every product from your cart?",
+    "summary": "Order summary",
+    "totalNote": "Prices are converted at the latest rate; the final amount is set when the order is placed.",
+    "unavailableNote": "Some products are no longer available in that quantity. Adjust or remove them to check out.",
+    "checkout": "Place order",
+    "verifyToCheckout": "Confirm your email address to check out. Your cart is kept.",
+    "noCheckoutPermission": "Your account cannot place orders from the shop.",
+    "accountNeeded": "You need an account to check out. Your cart comes with you.",
+    "createAccount": "Create an account",
+    "signInToCheckout": "I already have an account",
+    "placed": "Order {number} placed. You can pay it now from My orders.",
+    "offSale": "No longer for sale",
+    "full": "Your cart is full: it holds up to {max} different products.",
+    "noMoreStock": "No more {name} in stock (only {count} available).",
+    "addOneMore": "In cart ({count})",
+    "itemsLabel": "Items",
+    "subtotal": "Subtotal"
+  },
+  "myOrders": {
+    "title": "My orders",
+    "subtitle": "Orders you placed from the shop: pay or cancel them while they are pending.",
+    "empty": "You have not placed any orders yet.",
+    "cancelled": "Order {number} cancelled."
   }
 }

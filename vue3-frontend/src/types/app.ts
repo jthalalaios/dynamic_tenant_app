@@ -14,26 +14,12 @@ export interface FeatureItem {
   icon: string
 }
 
-export interface SliderItem {
-  id: number
-  title: string
-  subtitle: string
-  accent: string
-}
-
 export interface AppDomainConfig {
   id: AppDomainId
-  label: string
-  description: string
-  themeName: string
-  heroTitle: string
-  heroSubtitle: string
-  ctaLabel: string
   ctaIcon: string
   metrics: MetricItem[]
   features: FeatureItem[]
-  sliderItems: SliderItem[]
-  /** Where the landing page CTA leads (guests are sent to sign in first) */
+  /** Where the landing page CTA leads guests (the guard asks them to sign in where needed) */
   dashboardRoute: string
 }
 
@@ -51,17 +37,4 @@ export interface Visitor {
   canUndo?: boolean
   /** The viewer is this visitor (their own visit: no need to be online) */
   isMine?: boolean
-}
-
-export interface Product {
-  id: number
-  name: string
-  /** i18n key under `marketplace.categories` */
-  category: string
-  icon: string
-  /** Minor units of `currency` */
-  price_cents: number
-  currency: string
-  stock: number
-  rating: number
 }

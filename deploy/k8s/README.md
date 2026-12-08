@@ -50,7 +50,7 @@ flowchart LR
 | Load balancer | Gateway API + **Envoy Gateway**. ingress-nginx was retired by Kubernetes (maintenance ended March 2026), so it is not used. One origin serves `/api`, `/app` (socket) and `/`: no CORS, and the socket shares the page's TLS. |
 | Websocket scale-out | `REVERB_SCALING_ENABLED=true`: every Reverb pod publishes to Redis and delivers what the others publish. Presence rosters are gathered from all pods (verified end to end on PHP 8.6 / Reverb 1.14, with the app's pub/sub handler fix: `app/Reverb/PubSubIncomingMessageHandler.php`). **No sticky sessions needed**: any pod can hold any socket. |
 | Reverb capacity | `ext-ev` (epoll) is in the image; PHP's default `stream_select` stops at 1,024 sockets. The pod raises its `nofile` soft limit, which containerd 2.x sets to 1,024. |
-| Migrations with N replicas | Init container `php artisan app:deploy`, serialized by a Redis lock: one pod migrates, the rest wait, then find nothing to do. The users indexes are built `CONCURRENTLY` (no write lock on a live table). |
+| Migrations with N replicas | Init container `php artisan app:deploy`, serialized by a Redis lock: one pod migrates, the rest wait, then find nothing to do. The scaling indexes (users, clinic, shop: orders, order lines, products, trigram search) are built `CONCURRENTLY` (no write lock on a live table), and a failed build's invalid index is dropped and rebuilt on the next try. |
 | Queue workers | At least two (HPA 2..6, spread across nodes, PDB `maxUnavailable: 1`): a node drain or one slow job never stops the queue. Redis hands each job to exactly one worker. |
 | Scheduler | One replica (`Recreate`), and every task is `onOneServer()`, so overlapping pods never double-run a job. |
 | Shared state | Cache, rate limits, ACL snapshots, locks, queue and sessions all live in Redis, so the API is stateless and scales freely. |
@@ -150,6 +150,10 @@ keep the minimum replicas.
 
 **Migrations** run before new pods serve traffic, while old pods still do. Keep migrations
 backwards compatible (expand, deploy, then contract in a later release).
+The storefront release is: it only adds a table (`cart_items`), a nullable column
+(`orders.customer_id`) and indexes, and flips existing chat rooms to live (old pods read that flag
+per room, so they stop storing messages at once). Run `permissions:sync` (part of `app:deploy`) so
+the shop roles get `shop.cart`.
 
 ## Capacity notes
 

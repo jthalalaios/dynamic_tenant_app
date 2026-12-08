@@ -18,8 +18,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * - admins:   administrators only
  * - roles:    members holding one of the room's roles (see roles())
  *
- * Live rooms (keeps_history = false, e.g. each workspace's Global room) deliver messages over
- * the websocket only: nothing is stored, so there is no history, unread count or read marker.
+ * Live rooms (keeps_history = false: every room but Announcements, and every new room) deliver
+ * messages over the websocket only: nothing is stored, so there is no history, unread count or
+ * read marker. Announcements keeps its history.
  *
  * Administrators can enter every room. Route model binding ({room}) only resolves
  * rooms the signed-in user may enter, so a restricted room is a 404 for others,
@@ -46,7 +47,7 @@ class ChatRoom extends Model
 
     protected $attributes = [
         'audience' => self::AUDIENCE_EVERYONE,
-        'keeps_history' => true,
+        'keeps_history' => false,
     ];
 
     protected function casts(): array

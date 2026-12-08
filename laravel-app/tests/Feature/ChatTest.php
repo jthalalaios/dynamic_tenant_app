@@ -36,8 +36,9 @@ beforeEach(function () {
     $this->announcements = $room('announcements');
     $this->adminsRoom = $room('admins');
     $this->doctorsRoom = $room('doctors');
-    // Global is live (stores nothing): history, unread counts and stored deletes are tested here
-    $this->lounge = ChatRoom::query()->withoutGlobalScopes()->create(['tenant_id' => $this->clinic->id, 'name' => 'Lounge', 'slug' => 'lounge']);
+    // Every room but Announcements is live (stores nothing). A room that keeps history, open to
+    // everyone like Announcements but not locked: history, unread counts and stored deletes
+    $this->lounge = ChatRoom::query()->withoutGlobalScopes()->create(['tenant_id' => $this->clinic->id, 'name' => 'Lounge', 'slug' => 'lounge', 'keeps_history' => true]);
 });
 
 function postMessage($test, $user, ChatRoom $room, string $body = 'Hello')
@@ -96,14 +97,18 @@ it('hides restricted rooms everywhere, not just in the list', function () {
     postMessage($this, $this->moderator, $this->adminsRoom)->assertNotFound();
     $this->actingAsUser($this->member)->getJson("/api/v1/chat/members?room={$this->adminsRoom->id}")->assertNotFound();
 
-    // ...and their messages cannot be targeted by id either
+    // ...and their (live) messages cannot be targeted by id either
     $secret = postMessage($this, $this->admin, $this->adminsRoom, 'admins only')->assertCreated()->json('data.id');
+    $this->actingAsUser($this->moderator)->deleteJson("/api/v1/chat/rooms/{$this->adminsRoom->id}/live-messages/{$secret}")->assertNotFound();
     $this->actingAsUser($this->moderator)->deleteJson("/api/v1/chat/messages/{$secret}")->assertNotFound();
 
-    // Doctors and admins share the Doctors room
+    // Doctors and admins share the Doctors room (live: delivered on its channel, never stored)
     postMessage($this, $this->moderator, $this->doctorsRoom, 'for doctors')->assertCreated();
+    Event::assertDispatched(ChatMessageSent::class, fn (ChatMessageSent $e) => $e->payload['body'] === 'for doctors'
+        && $e->broadcastOn()[0]->name === "private-chat.feed.{$this->doctorsRoom->id}");
     $this->actingAsUser($this->admin)->getJson("/api/v1/chat/rooms/{$this->doctorsRoom->id}/messages")
-        ->assertJsonPath('data.0.body', 'for doctors');
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
 });
 
 it('lists a room’s members by its audience', function () {
@@ -370,13 +375,27 @@ it('pages history backwards, oldest first', function () {
         ->assertJsonPath('meta.has_more', false);
 });
 
-describe('live Global room (no history)', function () {
-    it('is the only default room that keeps no history', function () {
-        $rooms = collect($this->actingAsUser($this->member)->getJson('/api/v1/chat/rooms')->json('data'))->keyBy('slug');
+describe('live rooms (no history)', function () {
+    it('keeps history in Announcements only', function () {
+        $rooms = collect($this->actingAsUser($this->admin)->getJson('/api/v1/chat/rooms')->json('data'))->keyBy('slug');
 
-        expect($rooms['general']['keeps_history'])->toBeFalse()
-            ->and($rooms['announcements']['keeps_history'])->toBeTrue()
-            ->and($rooms['lounge']['keeps_history'])->toBeTrue();
+        expect($rooms['announcements']['keeps_history'])->toBeTrue()
+            ->and($rooms['general']['keeps_history'])->toBeFalse()
+            ->and($rooms['admins']['keeps_history'])->toBeFalse()
+            ->and($rooms['doctors']['keeps_history'])->toBeFalse();
+
+        // Rooms created later are live too
+        $this->actingAsUser($this->admin)->postJson('/api/v1/chat/rooms', ['name' => 'Night shift'])
+            ->assertCreated()
+            ->assertJsonPath('data.keeps_history', false);
+    });
+
+    it('keeps the announcements', function () {
+        postMessage($this, $this->admin, $this->announcements, 'Closed on Friday')->assertCreated();
+
+        $this->actingAsUser($this->member)->getJson("/api/v1/chat/rooms/{$this->announcements->id}/messages")
+            ->assertOk()
+            ->assertJsonPath('data.0.body', 'Closed on Friday');
     });
 
     it('delivers messages live and stores none of them', function () {
@@ -436,7 +455,6 @@ describe('live Global room (no history)', function () {
     });
 
     it('never lets anyone outside the room take its messages down', function () {
-        $this->doctorsRoom->update(['keeps_history' => false]);
         $live = postMessage($this, $this->moderator, $this->doctorsRoom)->json('data.id');
 
         // The member cannot enter the Doctors room: 404, as for any room they cannot see

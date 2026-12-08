@@ -208,6 +208,46 @@ export interface StoreProduct {
   created_at: string
 }
 
+/** A product as shoppers see it (public catalogue, carts) */
+export interface CatalogProduct {
+  id: number
+  sku: string
+  name: string
+  description: string | null
+  category: string | null
+  /** Minor units of `currency` */
+  price_cents: number
+  currency: string
+  stock: number
+  /** For sale and in stock */
+  is_available: boolean
+  /** Variants: thumb / card / large */
+  image: MediaImage | null
+}
+
+export interface CartLine {
+  product_id: number
+  quantity: number
+  /** Checkout would accept this line as it stands (for sale, enough stock) */
+  is_available: boolean
+  /** In the product's own currency */
+  line_total_cents: number
+  currency: string
+  product: CatalogProduct
+}
+
+/** The signed-in customer's cart (GET /marketplace/cart) */
+export interface Cart {
+  items: CartLine[]
+  /** Units across every line */
+  count: number
+  /** Lines that can be bought, in `currency`; null without exchange rates */
+  subtotal_cents: number | null
+  currency: string
+  max_lines: number
+  max_quantity: number
+}
+
 export type OrderStatus = 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled'
 
 export interface OrderItem {

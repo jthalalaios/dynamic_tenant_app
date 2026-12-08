@@ -4,6 +4,7 @@ import { authApi, type LoginPayload, type RegisterPayload } from '../api'
 import { storage } from '../helpers/storage'
 import type { Session, TokenResponse } from '../types/models'
 import { useAccessStore } from './access'
+import { useCartStore } from './cart'
 import { usePreferencesStore } from './preferences'
 import { usePresenceStore } from './presence'
 import { useRolesStore } from './roles'
@@ -42,6 +43,8 @@ export const useAuthStore = defineStore('auth', () => {
     useAccessStore().setAccess(session.access)
     useThemeStore().lockTo(session.tenant.type)
     await usePreferencesStore().applyServer(session.preferences)
+    // Shop customers: load their cart, adding what they put in it as a guest (never blocks sign-in)
+    void useCartStore().syncAccount()
   }
 
   async function login(payload: LoginPayload): Promise<Session> {
@@ -100,6 +103,7 @@ export const useAuthStore = defineStore('auth', () => {
     useUserStore().reset()
     useAccessStore().reset()
     usePresenceStore().reset()
+    useCartStore().resetAccount()
     useThemeStore().unlock()
     clearCachedData()
   }

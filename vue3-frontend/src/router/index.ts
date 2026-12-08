@@ -15,6 +15,10 @@ const routes: RouteRecordRaw[] = [
   // Target of the emailed link; works signed in or not (the link's signature is the proof)
   { path: '/verify-email/:id/:hash', name: 'verify-email.confirm', component: () => import('../views/auth/VerifyEmailConfirm.vue'), meta: { title: 'auth.verifyingEmailTitle' } },
 
+  // The shop, open to guests: browse, fill a cart in the browser; checking out needs an account
+  { path: '/shop', name: 'shop', component: () => import('../themes/marketplace/ShopView.vue'), meta: { storefront: true, title: 'nav.shop' } },
+  { path: '/cart', name: 'cart', component: () => import('../themes/marketplace/CartView.vue'), meta: { storefront: true, title: 'cart.title' } },
+
   {
     path: '/clinic',
     meta: { requiresAuth: true, tenant: 'doctor' },
@@ -35,6 +39,8 @@ const routes: RouteRecordRaw[] = [
       { path: '', name: 'market.dashboard', component: () => import('../themes/marketplace/MarketplaceDashboard.vue'), meta: { permission: ['products.view', 'orders.view'], title: 'nav.dashboard' } },
       { path: 'products', name: 'market.products', component: () => import('../themes/marketplace/ProductsView.vue'), meta: { permission: 'products.view', title: 'nav.products' } },
       { path: 'orders', name: 'market.orders', component: () => import('../themes/marketplace/OrdersView.vue'), meta: { permission: 'orders.view', title: 'nav.orders' } },
+      // Customers' own orders (bought through the cart)
+      { path: 'my-orders', name: 'market.my-orders', component: () => import('../themes/marketplace/MyOrdersView.vue'), meta: { permission: 'shop.cart', title: 'nav.myOrders' } },
       { path: 'insights', name: 'market.insights', component: () => import('../themes/marketplace/InsightsView.vue'), meta: { permission: 'marketing.view', title: 'nav.marketing' } }
     ]
   },

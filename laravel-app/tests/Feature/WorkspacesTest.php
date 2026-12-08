@@ -41,7 +41,7 @@ it('refuses sign-ups while the workspace is deactivated', function () {
     $this->createTenant(TenantType::Doctor, ['slug' => config('tenancy.workspaces.doctor.slug'), 'is_active' => false]);
 
     $this->postJson('/api/v1/auth/register', [
-        'type' => 'doctor', 'name' => 'Doc', 'email' => 'doc@closed.test', 'password' => 'Str0ng-Passw0rd!',
+        'type' => 'doctor', 'name' => 'Doc', 'email' => 'doc@closed.test', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ])->assertUnprocessable()->assertJsonPath('code', 'registration_closed');
 
     expect(User::query()->withoutGlobalScopes()->where('email', 'doc@closed.test')->exists())->toBeFalse();

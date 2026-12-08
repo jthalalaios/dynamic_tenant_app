@@ -1,7 +1,7 @@
 import type { Router } from 'vue-router'
 import i18n from '../i18n'
 import { landingRoute } from '../config/navigation'
-import { useAccessStore, useAuthStore, useUserStore } from '../stores'
+import { useAccessStore, useAuthStore, useThemeStore, useUserStore } from '../stores'
 
 /**
  * Global navigation guards. Route meta is merged parent → child, so a child
@@ -34,6 +34,18 @@ export function installGuards(router: Router): void {
 
     if (signedIn && to.name === 'verify-email' && !user.mustVerifyEmail) {
       return landing()
+    }
+
+    if (to.meta.storefront) {
+      if (signedIn && user.tenantType !== 'marketplace') return { name: 'forbidden' }
+      if (!signedIn) {
+        const theme = useThemeStore()
+        // A clinic-only deployment (or the clinic's standalone frontend) has no shop
+        if (!theme.enabled.includes('marketplace')) {
+          return { name: 'not-found', params: { pathMatch: to.path.slice(1).split('/') }, query: to.query, hash: to.hash }
+        }
+        theme.setTheme('marketplace')
+      }
     }
 
     if (to.meta.tenant && to.meta.tenant !== user.tenantType) {

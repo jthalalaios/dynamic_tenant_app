@@ -27,22 +27,24 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * only members who may enter the room can join, so a restricted room never leaks.
  * Room and mute changes go to the workspace channel as signals to resync.
  *
- * Live rooms (keeps_history = false) skip the database entirely: a message is broadcast and
- * forgotten. Only who wrote it, and where, is kept for a day in the cache (Redis), never its text,
- * so moderators can still take it off everyone's screen.
+ * Live chat keeps no history: every room is live (keeps_history = false) except Announcements.
+ * A live message skips the database entirely: it is broadcast and forgotten. Only who wrote it,
+ * and where, is kept for a day in the cache (Redis), never its text, so moderators can still take
+ * it off everyone's screen. Announcements (only administrators post) keeps its history.
  */
 class ChatService
 {
     /**
-     * Rooms every workspace starts with: a live Global room for everyone (no history), an
-     * announcements room only administrators post in, a private room for administrators, and
-     * a room per role listed for the workspace's theme.
+     * Rooms every workspace starts with: a Global room for everyone, an announcements room only
+     * administrators post in (the one room that keeps its history), a private room for
+     * administrators, and a room per role listed for the workspace's theme. All but
+     * Announcements are live.
      *
      * @var array<string, array{name: string, description: string, icon: string, is_default?: bool, is_locked?: bool, keeps_history?: bool, audience: string, roles?: list<string>}>
      */
     private const DEFAULT_ROOMS = [
-        'general' => ['name' => 'chat_default_room_name', 'description' => 'chat_default_room_description', 'icon' => 'globe', 'is_default' => true, 'keeps_history' => false, 'audience' => ChatRoom::AUDIENCE_EVERYONE],
-        'announcements' => ['name' => 'chat_announcements_room_name', 'description' => 'chat_announcements_room_description', 'icon' => 'megaphone', 'is_locked' => true, 'audience' => ChatRoom::AUDIENCE_EVERYONE],
+        'general' => ['name' => 'chat_default_room_name', 'description' => 'chat_default_room_description', 'icon' => 'globe', 'is_default' => true, 'audience' => ChatRoom::AUDIENCE_EVERYONE],
+        'announcements' => ['name' => 'chat_announcements_room_name', 'description' => 'chat_announcements_room_description', 'icon' => 'megaphone', 'is_locked' => true, 'keeps_history' => true, 'audience' => ChatRoom::AUDIENCE_EVERYONE],
         'admins' => ['name' => 'chat_admins_room_name', 'description' => 'chat_admins_room_description', 'icon' => 'shield', 'audience' => ChatRoom::AUDIENCE_ADMINS],
     ];
 
@@ -105,7 +107,7 @@ class ChatService
                 'icon' => $definition['icon'],
                 'is_default' => $definition['is_default'] ?? false,
                 'is_locked' => $definition['is_locked'] ?? false,
-                'keeps_history' => $definition['keeps_history'] ?? true,
+                'keeps_history' => $definition['keeps_history'] ?? false,
                 'audience' => $definition['audience'],
             ]);
 

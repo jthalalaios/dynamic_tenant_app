@@ -46,10 +46,12 @@ class PaymentService
     /**
      * Start (or resume) a hosted checkout. $currency lets the customer pay in another
      * supported currency; the amount is converted at the current rate and frozen.
+     * $returnPath is the frontend page the provider sends the payer back to (default: the
+     * payable's own, e.g. the staff order list; customers paying their own order pass theirs).
      *
      * @param  Model&Payable  $payable
      */
-    public function checkout(Model $payable, User $actor, ?string $currency = null): Payment
+    public function checkout(Model $payable, User $actor, ?string $currency = null, ?string $returnPath = null): Payment
     {
         $gateway = $this->gateways->forTenant($payable->tenant);
 
@@ -107,7 +109,7 @@ class PaymentService
         // Only one checkout per payable can be completed: close the older ones first
         $this->voidOpenCheckouts($payable, except: $payment);
 
-        $returnTo = $this->themes->frontendUrl($payable->tenant->type).$payable->paymentReturnPath();
+        $returnTo = $this->themes->frontendUrl($payable->tenant->type).($returnPath ?? $payable->paymentReturnPath());
 
         try {
             $session = $gateway->createCheckout(new CheckoutRequest(

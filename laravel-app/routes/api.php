@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\Doctor;
 use App\Http\Controllers\Api\V1\ExchangeRateController;
 use App\Http\Controllers\Api\V1\Marketplace;
 use App\Http\Controllers\Api\V1\Payments;
+use App\Http\Controllers\Api\V1\Shop;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -39,6 +40,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
     // Public: approximate conversions for display (charges use the API's own conversion)
     Route::get('exchange-rates', ExchangeRateController::class)->middleware('throttle:api')->name('exchange-rates');
+
+    // Public shop catalogue: guests browse it and fill a cart in the browser; checking out needs an
+    // account (the cart then moves to the API: marketplace/cart)
+    Route::get('shop/products', [Shop\CatalogController::class, 'index'])->middleware('throttle:api')->name('shop.products.index');
 
     // Payment provider callbacks: no token, authenticated by the provider's signature
     Route::post('payments/webhooks/{provider}', Payments\PaymentWebhookController::class)
@@ -95,7 +100,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
         // Checkout status after returning from the provider (orders and visit fees)
         Route::get('payments/{payment}', [Payments\PaymentController::class, 'show'])
-            ->middleware('permission:orders.view|appointments.view')
+            ->middleware('permission:orders.view|appointments.view|shop.cart')
             ->whereUuid('payment')
             ->name('payments.show');
 
@@ -183,6 +188,25 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->name('orders.payments.store');
             Route::patch('orders/{order}/status', [Marketplace\OrderController::class, 'status'])->name('orders.status');
             Route::apiResource('orders', Marketplace\OrderController::class)->except(['update', 'destroy']);
+
+            // Storefront customers: their own cart and the orders they bought with it
+            Route::middleware('permission:shop.cart')->group(function () {
+                Route::prefix('cart')->name('cart.')->group(function () {
+                    Route::get('/', [Marketplace\CartController::class, 'show'])->name('show');
+                    Route::delete('/', [Marketplace\CartController::class, 'destroy'])->name('destroy');
+                    Route::post('merge', [Marketplace\CartController::class, 'merge'])->name('merge');
+                    Route::post('checkout', [Marketplace\CartController::class, 'checkout'])->name('checkout');
+                    Route::put('items/{product}', [Marketplace\CartController::class, 'update'])->name('items.update');
+                    Route::delete('items/{product}', [Marketplace\CartController::class, 'destroyItem'])->name('items.destroy');
+                });
+
+                Route::prefix('my/orders')->name('my.orders.')->group(function () {
+                    Route::get('/', [Marketplace\MyOrderController::class, 'index'])->name('index');
+                    Route::get('{order}', [Marketplace\MyOrderController::class, 'show'])->name('show');
+                    Route::post('{order}/payments', [Marketplace\MyOrderController::class, 'pay'])->name('payments.store');
+                    Route::post('{order}/cancel', [Marketplace\MyOrderController::class, 'cancel'])->name('cancel');
+                });
+            });
         });
     });
 });

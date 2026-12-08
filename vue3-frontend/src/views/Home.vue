@@ -1,6 +1,6 @@
 <script lang="ts" setup>
-import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
@@ -12,11 +12,13 @@ import FeatureCard from '../components/shared/cards/FeatureCard.vue'
 import VisitorCard from '../themes/doctor/VisitorCard.vue'
 import ProductCard from '../themes/marketplace/ProductCard.vue'
 import { useClinicHome } from '../themes/doctor/useClinicHome'
-import { getSampleProducts } from '../themes/marketplace/products'
 import { getDomainForTheme } from '../config/appDomains'
-import { useAccessStore, useAuthStore, useThemeStore, useUserStore } from '../stores'
+import { catalogApi } from '../api'
+import { useAccessStore, useAuthStore, useCartStore, useThemeStore, useUserStore } from '../stores'
+import { useAddToCart } from '../composables/useAddToCart'
 import { workspaceLinkFor } from '../config/navigation'
-import type { Product, Visitor } from '../types/app'
+import type { Visitor } from '../types/app'
+import type { CatalogProduct } from '../types/models'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -51,7 +53,30 @@ const content = computed(() => {
   }
 })
 
-const products = ref<Product[]>(getSampleProducts())
+/**
+ * Shop: the real catalogue, open to everyone. Guests fill a cart in this browser; checking it out
+ * is what needs an account (the cart then moves to it). Clinic accounts get no shop.
+ */
+const HOME_PRODUCTS = 8
+const cart = useCartStore()
+const { add: addToCart } = useAddToCart()
+const products = ref<CatalogProduct[]>([])
+const productsLoaded = ref(false)
+
+async function loadProducts(): Promise<void> {
+  try {
+    products.value = (await catalogApi.list({ in_stock: 1, per_page: HOME_PRODUCTS })).data
+  } catch {
+    products.value = []
+  } finally {
+    productsLoaded.value = true
+  }
+}
+
+// Also when a guest previews the shop theme from the clinic's
+watch(isDoctor, (doctor) => {
+  if (!doctor && !productsLoaded.value) void loadProducts()
+}, { immediate: true })
 
 // One card beside the hero text on desktop; two once the hero stacks full-width; one on phones
 const carouselResponsive = [
@@ -59,19 +84,7 @@ const carouselResponsive = [
   { breakpoint: '640px', numVisible: 1, numScroll: 1 }
 ]
 
-/**
- * The landing page is public, so its sample cards are only a preview: checking a patient in
- * and adding to the cart are account actions. Guests are sent to sign in (or sign up) and,
- * afterwards, to the real feature; nothing on this page changes for them.
- */
 const signedIn = computed(() => auth.isAuthenticated)
-
-function requireSignIn(message: string, redirect: string): boolean {
-  if (signedIn.value) return false
-  toast.add({ severity: 'info', summary: t('guest.signInRequired'), detail: message, life: 4000 })
-  void router.push({ name: 'signin', query: { redirect } })
-  return true
-}
 
 /**
  * Clinic: real data, by role, never samples. Doctors and administrators get today's check-in
@@ -79,7 +92,9 @@ function requireSignIn(message: string, redirect: string): boolean {
  * nothing (no queue, no numbers): patients' visits are never shown to anyone else.
  */
 const clinic = useClinicHome(isDoctor)
-const showAside = computed(() => !isDoctor.value || clinic.mode.value !== 'none')
+const showAside = computed(() =>
+  isDoctor.value ? clinic.mode.value !== 'none' : cart.mode !== 'none' && (!productsLoaded.value || products.value.length > 0)
+)
 const asideTitle = computed(() => (clinic.mode.value === 'mine' ? t('home.doctor.myVisitsTitle') : content.value.carouselTitle))
 
 /** "At a glance": the shop's showcase numbers, or the clinic's live ones for doctors only */
@@ -106,11 +121,6 @@ const glance = computed<GlanceCard[]>(() => {
 
 function showDetails(visitor: Visitor) {
   toast.add({ severity: 'info', summary: visitor.name, detail: `${visitor.time} • ${t(`doctor.reasons.${visitor.reason}`)}`, life: 3000 })
-}
-
-function addToCart(product: Product) {
-  if (requireSignIn(t('guest.cartNeedsAccount'), '/market/orders?new=1')) return
-  toast.add({ severity: 'success', summary: t('cards.addToCart'), detail: t('cards.addedToCart', { name: product.name }), life: 3000 })
 }
 
 /**
@@ -175,21 +185,25 @@ function goDashboard() {
               </template>
             </Carousel>
           </template>
-          <Carousel
-            v-else
-            :key="'products'"
-            :value="products"
-            :numVisible="1"
-            :numScroll="1"
-            :responsiveOptions="carouselResponsive"
-            class="hero__carousel"
-          >
-            <template #item="{ data }">
-              <div class="hero__slide">
-                <ProductCard :product="data" :requiresSignIn="!signedIn" @add="addToCart" />
-              </div>
-            </template>
-          </Carousel>
+          <template v-else>
+            <Skeleton v-if="!productsLoaded" height="18rem" borderRadius="18px" class="hero__placeholder" />
+            <Carousel
+              v-else
+              :key="'products'"
+              :value="products"
+              :numVisible="1"
+              :numScroll="1"
+              :responsiveOptions="carouselResponsive"
+              class="hero__carousel"
+            >
+              <template #item="{ data }">
+                <div class="hero__slide">
+                  <ProductCard :product="data" :inCart="cart.quantityOf(data.id)" :loading="cart.busyId === data.id" @add="addToCart" />
+                </div>
+              </template>
+            </Carousel>
+            <RouterLink to="/shop" class="hero__more">{{ t('shop.browseAll') }} <i class="pi pi-arrow-right" aria-hidden="true"></i></RouterLink>
+          </template>
         </div>
       </div>
     </BaseCard>
@@ -261,6 +275,18 @@ function goDashboard() {
 }
 .hero__placeholder {
   margin: 0.5rem 0.4rem 0.9rem;
+}
+.hero__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0 0.5rem;
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.hero__more:hover {
+  text-decoration: underline;
 }
 .hero__carousel-title {
   color: var(--muted);

@@ -16,7 +16,7 @@
 
       <p class="helper-text">
         {{ t('auth.newHere') }}
-        <RouterLink to="/register" class="link">{{ t('auth.createAccount') }}</RouterLink>
+        <RouterLink :to="{ name: 'register', query: route.query.redirect ? { redirect: route.query.redirect } : {} }" class="link">{{ t('auth.createAccount') }}</RouterLink>
       </p>
     </form>
   </AuthCard>
@@ -32,9 +32,9 @@ import Button from 'primevue/button'
 import AuthCard from '../../components/shared/AuthCard.vue'
 import { useAccessStore, useAuthStore } from '../../stores'
 import { landingRoute } from '../../config/navigation'
+import { safeRedirect } from '../../router/redirect'
 import { useNotify } from '../../composables/useNotify'
 import { useFormErrors } from '../../composables/useFormErrors'
-import type { TenantType } from '../../types/models'
 
 const email = ref('')
 const password = ref('')
@@ -47,27 +47,13 @@ const notify = useNotify()
 const form = useFormErrors()
 const { t } = useI18n()
 
-/**
- * Only follow same-app relative redirects (no open redirect via ?redirect=https://evil), and
- * only to pages this account can open: a guest sent here from the clinic preview who signs in
- * with a shop account (or without the permission) lands on their own home, not on "Forbidden".
- */
-function safeRedirect(value: unknown, tenantType: TenantType): string | null {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null
-  const target = router.resolve(value)
-  if (target.name === 'not-found') return null
-  if (target.meta.tenant && target.meta.tenant !== tenantType) return null
-  if (target.meta.permission !== undefined && !access.can(target.meta.permission)) return null
-  return value
-}
-
 async function onSubmit() {
   submitting.value = true
   form.clear()
   try {
     const session = await auth.login({ email: email.value, password: password.value })
     // Where the guest was headed (when this account may open it), otherwise home
-    await router.replace(safeRedirect(route.query.redirect, session.tenant.type) ?? landingRoute(session.user.must_verify_email === true))
+    await router.replace(safeRedirect(router, route.query.redirect, session.tenant.type, access.can) ?? landingRoute(session.user.must_verify_email === true))
   } catch (err) {
     if (!form.capture(err)) notify.error(err, t('auth.loginFailed'))
   } finally {

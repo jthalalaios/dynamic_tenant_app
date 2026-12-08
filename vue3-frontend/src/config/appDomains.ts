@@ -1,14 +1,11 @@
 import type { AppDomainConfig } from '../types/app'
 
-export const appDomains: Record<string, AppDomainConfig> = {
+/**
+ * Per-theme landing page: which icons and cards Home shows. Texts come from `home.<id>.*` (i18n).
+ */
+export const appDomains: Record<AppDomainConfig['id'], AppDomainConfig> = {
   doctor: {
     id: 'doctor',
-    label: 'Doctor App',
-    description: 'Clinical operations and patient journey management',
-    themeName: 'doctor',
-    heroTitle: 'Manage visitors, patients, and appointments in one calm workspace.',
-    heroSubtitle: 'A modern clinic experience with dynamic cards, live metrics, animated sections, and reusable domain-aware components.',
-    ctaLabel: 'Open Dashboard',
     ctaIcon: 'pi pi-chart-line',
     // Live numbers for doctors come from the API (Home); nothing is made up for anyone else
     metrics: [],
@@ -17,22 +14,11 @@ export const appDomains: Record<string, AppDomainConfig> = {
       { key: 'patients', icon: 'pi pi-id-card' },
       { key: 'reports', icon: 'pi pi-chart-bar' }
     ],
-    sliderItems: [
-      { id: 1, title: 'Morning rounds', subtitle: '09:00 · Consultation', accent: 'pi pi-calendar' },
-      { id: 2, title: 'Follow-up care', subtitle: '09:30 · Review', accent: 'pi pi-heart' },
-      { id: 3, title: 'New arrivals', subtitle: '10:00 · Admission', accent: 'pi pi-users' }
-    ],
     dashboardRoute: '/clinic'
   },
   marketplace: {
     id: 'marketplace',
-    label: 'Marketplace App',
-    description: 'Commerce, promotions, and customer engagement',
-    themeName: 'marketplace',
-    heroTitle: 'Launch products and grow revenue with a polished storefront experience.',
-    heroSubtitle: 'A flexible marketplace UI with promo cards, commerce metrics, and animated conversion blocks.',
-    ctaLabel: 'Explore Catalog',
-    ctaIcon: 'pi pi-shopping-bag',
+    ctaIcon: 'pi pi-shop',
     metrics: [
       { key: 'revenue', icon: 'pi pi-wallet', trend: '+18%', trendDirection: 'up' },
       { key: 'orders', icon: 'pi pi-shopping-cart', trend: '+7%', trendDirection: 'up' },
@@ -43,24 +29,11 @@ export const appDomains: Record<string, AppDomainConfig> = {
       { key: 'orders', icon: 'pi pi-truck' },
       { key: 'marketing', icon: 'pi pi-megaphone' }
     ],
-    sliderItems: [
-      { id: 1, title: 'Hot deals', subtitle: 'Flash sale · 50% off', accent: 'pi pi-tags' },
-      { id: 2, title: 'Best sellers', subtitle: 'Top rated products', accent: 'pi pi-star' },
-      { id: 3, title: 'New arrivals', subtitle: 'Fresh inventory', accent: 'pi pi-shopping-cart' }
-    ],
-    dashboardRoute: '/market'
+    // The public shop: guests browse and fill a cart without an account
+    dashboardRoute: '/shop'
   }
 }
 
-export function getDefaultDomain(): AppDomainConfig {
-  return appDomains.doctor
-}
-
-export function getDomainById(id: string): AppDomainConfig {
-  return appDomains[id] || getDefaultDomain()
-}
-
 export function getDomainForTheme(themeName: string): AppDomainConfig {
-  if (themeName === 'marketplace') return appDomains.marketplace
-  return getDefaultDomain()
+  return themeName === 'marketplace' ? appDomains.marketplace : appDomains.doctor
 }

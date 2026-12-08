@@ -28,14 +28,17 @@ class OrderService
      * currency (the request's, else the workspace's) at the current rate. The total is also kept
      * in the base currency with the rate used, so reports stay correct when rates move.
      *
+     * $customer is the account buying (storefront checkout); staff placing an order for someone
+     * at the counter leave it null.
+     *
      * @param  array{customer_name: string, customer_email?: ?string, currency?: ?string, items: list<array{product_id: int, quantity: int}>}  $data
      */
-    public function place(array $data, User $actor): Order
+    public function place(array $data, User $actor, ?User $customer = null): Order
     {
         $currency = Currency::of($data['currency'] ?? $actor->tenant?->currency ?? Currency::base()->code);
         $base = Currency::base();
 
-        return DB::transaction(function () use ($data, $actor, $currency, $base) {
+        return DB::transaction(function () use ($data, $actor, $customer, $currency, $base) {
             // Merge duplicate lines, then lock rows in a stable order to avoid deadlocks
             $quantities = collect($data['items'])
                 ->groupBy('product_id')
@@ -96,6 +99,7 @@ class OrderService
                 // Units of the order's currency per 1 unit of the base currency
                 'exchange_rate' => (string) $this->converter->rate($base, $currency),
                 'placed_by' => $actor->getKey(),
+                'customer_id' => $customer?->getKey(),
             ]);
 
             $order->items()->createMany($lines);
@@ -104,10 +108,19 @@ class OrderService
         });
     }
 
-    public function transition(Order $order, OrderStatus $next): Order
+    /**
+     * Move an order to its next status. $onlyFrom, when given, is the status the caller saw (e.g.
+     * a customer cancelling a pending order): checked under the row lock, so an order paid a
+     * moment earlier is refused instead of being cancelled.
+     */
+    public function transition(Order $order, OrderStatus $next, ?OrderStatus $onlyFrom = null): Order
     {
-        $order = DB::transaction(function () use ($order, $next) {
+        $order = DB::transaction(function () use ($order, $next, $onlyFrom) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->getKey());
+
+            if ($onlyFrom !== null && ($order->status !== $onlyFrom || $order->paid_at !== null)) {
+                throw new BusinessRuleException(__('messages.order_not_cancellable'), 'order_not_cancellable', 409);
+            }
 
             if (! $order->status->canTransitionTo($next)) {
                 throw new BusinessRuleException(

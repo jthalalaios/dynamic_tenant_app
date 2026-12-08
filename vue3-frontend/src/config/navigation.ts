@@ -30,6 +30,9 @@ const HOME_LINK: NavLink = { key: 'home', label: 'common.home', icon: 'pi pi-hom
 /** Live chat: same page for every tenant type, styled by the active theme. Last of the workspace pages */
 const CHAT_LINK: NavLink = { key: 'chat', label: 'nav.chat', icon: 'pi pi-comments', to: '/chat', permission: 'chat.view' }
 
+/** The public shop: guests and every shop account */
+const SHOP_LINK: NavLink = { key: 'shop', label: 'nav.shop', icon: 'pi pi-shop', to: '/shop' }
+
 /** Day-to-day menu per tenant type; each entry mirrors its route's permission */
 const MAIN_MENU: Record<TenantType, NavLink[]> = {
   doctor: [
@@ -46,8 +49,17 @@ const MAIN_MENU: Record<TenantType, NavLink[]> = {
     { key: 'products', label: 'nav.products', icon: 'pi pi-box', to: '/market/products', permission: 'products.view' },
     { key: 'orders', label: 'nav.orders', icon: 'pi pi-shopping-cart', to: '/market/orders', permission: 'orders.view' },
     { key: 'marketing', label: 'nav.marketing', icon: 'pi pi-megaphone', to: '/market/insights', permission: 'marketing.view' },
+    // After the staff pages, so staff still land on their dashboard (Home's main button)
+    SHOP_LINK,
+    // Customers' own orders; staff see every order (theirs included) on the Orders page
+    { key: 'my-orders', label: 'nav.myOrders', icon: 'pi pi-receipt', to: '/market/my-orders', permission: 'shop.cart', hiddenWith: 'orders.view' },
     CHAT_LINK
   ]
+}
+
+/** Guests' menu: Home, and the shop when previewing the shop theme */
+export function guestNavigation(theme: TenantType): NavLink[] {
+  return theme === 'marketplace' ? [HOME_LINK, SHOP_LINK] : [HOME_LINK]
 }
 
 /** Administration menu, shared by both tenant types */

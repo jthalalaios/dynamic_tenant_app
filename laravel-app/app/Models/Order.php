@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 #[Fillable([
     'number', 'customer_name', 'customer_email', 'status', 'total_cents', 'currency',
-    'base_currency', 'base_total_cents', 'exchange_rate', 'placed_by', 'paid_at',
+    'base_currency', 'base_total_cents', 'exchange_rate', 'placed_by', 'customer_id', 'paid_at',
 ])]
 class Order extends Model implements Payable
 {
@@ -85,5 +85,15 @@ class Order extends Model implements Payable
     public function placedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'placed_by');
+    }
+
+    /**
+     * The account the order was bought by (storefront checkout); null for orders staff placed.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'customer_id');
     }
 }

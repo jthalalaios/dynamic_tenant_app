@@ -31,6 +31,9 @@ class RegisterRequest extends ApiRequest
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', Password::defaults()],
+            // Typed twice to catch typos: the mismatch is reported on the confirmation field,
+            // where the user has to fix it (not on the password, which may well be the right one)
+            'password_confirmation' => ['required', 'string', 'same:password'],
             'timezone' => ['nullable', 'timezone:all'],
             'locale' => ['nullable', Rule::in(config('tenancy.locales'))],
             // The currency the guest was browsing in becomes their display preference

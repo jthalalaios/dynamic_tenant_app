@@ -7,8 +7,8 @@ import LanguageSelect from '../LanguageSelect.vue'
 import CurrencySelector from '../CurrencySelector.vue'
 import ThemeSwitcher from '../ThemeSwitcher.vue'
 import PresenceToggle from '../../../themes/doctor/PresenceToggle.vue'
-import { buildNavigation } from '../../../config/navigation'
-import { useAccessStore, useAuthStore, useChatStore, usePreferencesStore, useThemeStore, useUserStore } from '../../../stores'
+import { buildNavigation, guestNavigation } from '../../../config/navigation'
+import { useAccessStore, useAuthStore, useCartStore, useChatStore, usePreferencesStore, useThemeStore, useUserStore } from '../../../stores'
 import { useClickOutside } from '../../../composables/useClickOutside'
 
 defineProps({ forceFixed: { type: Boolean, default: false } })
@@ -22,6 +22,7 @@ const access = useAccessStore()
 const prefs = usePreferencesStore()
 const themeStore = useThemeStore()
 const chat = useChatStore()
+const cart = useCartStore()
 
 const navOpen = ref(false)
 const scrolled = ref(false)
@@ -32,12 +33,15 @@ const adminRef = ref<HTMLElement | null>(null)
 const accountRef = ref<HTMLElement | null>(null)
 const authRef = ref<HTMLElement | null>(null)
 
-// Different menus per tenant type, and per role: entries are filtered by permission
+// Different menus per tenant type, and per role: entries are filtered by permission. Guests (and
+// accounts still confirming their email) get Home, plus the shop on the shop theme
 const navigation = computed(() =>
   auth.isAuthenticated && user.tenantType && !user.mustVerifyEmail
     ? buildNavigation(user.tenantType, access.can)
-    : { main: [], admin: null }
+    : { main: guestNavigation(themeStore.currentThemeName), admin: null }
 )
+/** Cart button: anyone on the shop theme except clinic accounts */
+const showCart = computed(() => cart.mode !== 'none' && themeStore.currentThemeName === 'marketplace')
 const brandLabel = computed(() =>
   user.tenant?.name ?? (themeStore.currentThemeName === 'marketplace' ? t('common.market') : t('common.clinic'))
 )
@@ -80,10 +84,6 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
       <nav class="nav" :class="{ open: navOpen }" :aria-label="t('common.menu')">
         <ul class="nav-list">
-          <!-- Guests and accounts still confirming their email: just Home (signed-in menus start with it) -->
-          <li v-if="!navigation.main.length" class="nav-item">
-            <RouterLink to="/">{{ t('common.home') }}</RouterLink>
-          </li>
           <li v-for="item in navigation.main" :key="item.key" class="nav-item">
             <RouterLink :to="item.to" class="nav-link" exact-active-class="is-active">
               <i :class="item.icon" aria-hidden="true"></i>{{ t(item.label) }}
@@ -115,6 +115,10 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
       <div class="actions">
         <PresenceToggle v-if="showPresence" compact />
+        <RouterLink v-if="showCart" :to="{ name: 'cart' }" class="icon-btn cart-btn" :aria-label="t('cart.open', { count: cart.count })">
+          <i class="pi pi-shopping-cart" aria-hidden="true"></i>
+          <span v-if="cart.count" class="nav-badge cart-badge">{{ cart.count > 99 ? '99+' : cart.count }}</span>
+        </RouterLink>
         <ThemeSwitcher />
         <CurrencySelector compact class="nav-currency" />
         <LanguageSelect />
@@ -305,6 +309,17 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 }
 .account-btn {
   padding: 0.2rem;
+}
+.cart-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  text-decoration: none;
+}
+.cart-badge {
+  position: absolute;
+  top: -0.45rem;
+  right: -0.55rem;
 }
 .avatar {
   display: inline-grid;

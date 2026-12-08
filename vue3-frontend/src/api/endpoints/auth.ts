@@ -14,6 +14,8 @@ export interface RegisterPayload {
   name: string
   email: string
   password: string
+  /** Must equal `password`; checked by the API too */
+  password_confirmation: string
   timezone?: string
   locale?: string
   /** Display currency chosen while browsing as a guest */

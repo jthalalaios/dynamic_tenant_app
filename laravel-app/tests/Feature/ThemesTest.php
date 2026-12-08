@@ -50,7 +50,7 @@ it('registers on a standalone frontend without sending a type, and only for its 
     $this->postJson('/api/v1/auth/register', [
         'name' => 'Owner',
         'email' => 'owner@solo.test',
-        'password' => 'Str0ng-Passw0rd!',
+        'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ], themed('doctor'))
         ->assertCreated()
         ->assertJsonPath('session.tenant.type', 'doctor');
@@ -59,7 +59,7 @@ it('registers on a standalone frontend without sending a type, and only for its 
         'type' => 'marketplace',
         'name' => 'Owner',
         'email' => 'owner@sneaky.test',
-        'password' => 'Str0ng-Passw0rd!',
+        'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ], themed('doctor'))->assertJsonValidationErrors('type');
 });
 
@@ -95,7 +95,7 @@ describe('a backend serving a single theme (TENANCY_THEMES=doctor)', function ()
     it('only registers members of that theme', function () {
         $this->postJson('/api/v1/auth/register', [
             'type' => 'marketplace', 'name' => 'O',
-            'email' => 'o@shop.test', 'password' => 'Str0ng-Passw0rd!',
+            'email' => 'o@shop.test', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
         ])->assertJsonValidationErrors('type');
 
         expect(User::query()->where('email', 'o@shop.test')->exists())->toBeFalse();

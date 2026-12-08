@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\BusinessRuleException;
 use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsureRole;
@@ -65,8 +66,9 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
-        // A bad upload is the client's mistake, answered with a 422: not worth a log line
-        $exceptions->dontReport(InvalidImage::class);
+        // A bad upload is the client's mistake, answered with a 422: not worth a log line. Same for
+        // a broken domain rule (empty cart, locked room, out of stock...): an expected 4xx answer
+        $exceptions->dontReport([InvalidImage::class, BusinessRuleException::class]);
 
         // Body over PHP's post_max_size (nginx normally refuses it first, with the same code)
         $exceptions->render(function (PostTooLargeException $e, Request $request) {

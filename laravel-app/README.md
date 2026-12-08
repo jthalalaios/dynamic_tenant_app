@@ -1,58 +1,29 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# laravel-app: the Workspace API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Laravel 13 / PHP 8.6 token API (Passport) behind the clinic and shop frontends, with Reverb for
+real-time chat. Setup, features, API overview and deployment are documented in the
+[project README](../README.md); Kubernetes in [deploy/k8s](../deploy/k8s/README.md).
 
-## About Laravel
+## Where things live
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+| Path | What |
+|---|---|
+| `config/permissions.php` | Every permission and the system roles per theme (synced on boot) |
+| `config/tenancy.php` | Themes, the workspace per theme, registration role, pagination bounds |
+| `app/Services/Marketplace` | Orders (`OrderService`), the customer cart and checkout (`CartService`) |
+| `app/Services/Chat` | Rooms, live (unstored) messages, Announcements history, moderation |
+| `app/Http/Controllers/Api/V1` | Controllers per area: `Shop` (public catalogue), `Marketplace`, `Doctor`, `Chat`, `Admin`, `Auth`, `Payments` |
+| `app/Http/Resources` | Every JSON shape the API returns (paginated collections carry `meta` / `links`) |
+| `database/migrations` | Schema, data migrations and `CONCURRENTLY` built indexes (PostgreSQL) |
+| `tests/Feature` | Pest suite (in-memory SQLite) |
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Commands (from the repository root)
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+docker compose exec laravel-app php artisan test                          # 250 tests
+docker compose exec -u www-data laravel-app php artisan app:deploy      # migrate + permissions:sync (runs on every boot)
+docker compose exec laravel-app vendor/bin/pint                          # code style
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
-
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Run the tests as the container's default user, as above: their throwaway Passport keys live in a
+directory only that user can read. They never touch the stack's database or its log file.

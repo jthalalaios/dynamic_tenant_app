@@ -25,7 +25,7 @@ it('emails a verification link pointing at the account theme frontend on sign up
 
     $this->postJson('/api/v1/auth/register', [
         'type' => 'marketplace', 'name' => 'Owner',
-        'email' => 'owner@shop.test', 'password' => 'Str0ng-Passw0rd!',
+        'email' => 'owner@shop.test', 'password' => 'Str0ng-Passw0rd!', 'password_confirmation' => 'Str0ng-Passw0rd!',
     ])->assertCreated()
         ->assertJsonPath('session.user.must_verify_email', true)
         ->assertJsonPath('session.user.email_verified_at', null);

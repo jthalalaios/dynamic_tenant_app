@@ -80,6 +80,10 @@ return [
             'marketing' => [
                 'marketing.view' => 'View marketing insights',
             ],
+            // Storefront customers: their own cart and orders, never anyone else's
+            'shop' => [
+                'shop.cart' => 'Keep a shopping cart, check out and pay or cancel your own orders',
+            ],
         ],
     ],
 
@@ -113,20 +117,21 @@ return [
         ],
         'marketplace' => [
             'admin' => ['name' => 'Administrator', 'is_admin' => true, 'permissions' => []],
-            'member' => ['name' => 'Member', 'is_admin' => false, 'permissions' => ['chat.view']],
+            // Self-registered customers: shop with their own cart and chat with the team
+            'member' => ['name' => 'Member', 'is_admin' => false, 'permissions' => ['chat.view', 'shop.cart']],
             'manager' => [
                 'name' => 'Store manager',
                 'is_admin' => false,
                 'permissions' => [
                     'products.view', 'products.create', 'products.update', 'products.delete',
                     'orders.view', 'orders.create', 'orders.update', 'orders.pay', 'marketing.view',
-                    'chat.view', 'chat.mute',
+                    'shop.cart', 'chat.view', 'chat.mute',
                 ],
             ],
             'sales' => [
                 'name' => 'Sales associate',
                 'is_admin' => false,
-                'permissions' => ['products.view', 'orders.view', 'orders.create', 'orders.pay', 'chat.view'],
+                'permissions' => ['products.view', 'orders.view', 'orders.create', 'orders.pay', 'shop.cart', 'chat.view'],
             ],
         ],
     ],

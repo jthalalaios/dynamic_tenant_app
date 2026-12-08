@@ -1,4 +1,4 @@
-import { appointmentsApi, ordersApi, patientsApi, productsApi, usersApi } from '../../api'
+import { appointmentsApi, myOrdersApi, ordersApi, patientsApi, productsApi, usersApi } from '../../api'
 import type { AppointmentPayload, PatientPayload, ProductPayload, TeamMemberPayload } from '../../api'
 import { todayIn } from '../../helpers/timezone'
 import type { Appointment, AppointmentStatus, Order, OrderStatus, Patient, StoreProduct, TeamMember } from '../../types/models'
@@ -47,4 +47,10 @@ export const useProductsStore = defineListStore<StoreProduct, { search: string }
 export const useOrdersStore = defineListStore<Order, { search: string; status: OrderStatus | '' }>('orders', {
   fetch: ordersApi.list,
   filters: () => ({ search: '', status: '' })
+})
+
+/** The signed-in customer's own orders (bought through the cart), newest first */
+export const useMyOrdersStore = defineListStore<Order, { status: OrderStatus | '' }>('my-orders', {
+  fetch: myOrdersApi.list,
+  filters: () => ({ status: '' })
 })
